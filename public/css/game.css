@@ -156,3 +156,4 @@ dialog[data-kind=pics]{width:min(900px,calc(100vw/var(--zoom) - 24px));overflow:
  .tile{flex-basis:calc(33.3% - 8px);padding:6px 6px 8px;border-radius:18px}.tiles{gap:8px}.tile b{font-size:14px}.tile small{font-size:12.5px}.speaker .halo{--face:70px}.rolechip span,.tools [data-act=copy] span{display:none}.tools [data-act=copy]{width:42px;padding:0;background:none}.rolechip{width:42px;padding:0}.mode{padding:13px}.mode b{font-size:15.5px}[data-phase=home]::before{background:linear-gradient(transparent,var(--bg) 17% 80%,transparent)}#tag{min-height:3.2em}.main1 nav{scrollbar-width:none}.main1 nav::-webkit-scrollbar{display:none}.myface{width:78px;height:78px}
 }
 @media(max-width:340px){.modes{grid-template-columns:1fr}}
+/* أي تغيير هنا يغيّر رقم النسخة، فتتحدّث الصفحات المفتوحة وحدها */
