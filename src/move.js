@@ -26,6 +26,7 @@ function unpack(buf) {
   const now = Date.now();
   for (const room of v8.deserialize(zlib.gunzipSync(buf))) {
     if (game.rooms.has(room.code)) continue;
+    game.adopt(room);
     for (const p of room.players) { if (p.connected) Object.assign(p, { goneAt: now, hold: now + 8000 }); p.connected = false; }
     game.rooms.set(room.code, room);
   }

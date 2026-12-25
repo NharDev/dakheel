@@ -15,14 +15,14 @@ const PORT = Number(process.env.PORT || 7880);
 const PUBLIC = path.join(__dirname, 'public');
 const TYPES = {
   '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
-  '.svg': 'image/svg+xml', '.png': 'image/png', '.txt': 'text/plain; charset=utf-8', '.xml': 'application/xml; charset=utf-8', '.json': 'application/json', '.wasm': 'application/wasm'
+  '.svg': 'image/svg+xml', '.png': 'image/png', '.webp': 'image/webp', '.txt': 'text/plain; charset=utf-8', '.xml': 'application/xml; charset=utf-8', '.json': 'application/json', '.wasm': 'application/wasm'
 };
 // بصمة مفتاح الأدمن فقط. المفتاح نفسه في متصفح صاحب الموقع وحده.
 const ADMIN = process.env.ADMIN_HASH || '184067b84cb584a7a445f5bc145e37c7718d7cfa8a7f9434a1f50176309bbbe2';
 const isAdmin = (key) => crypto.timingSafeEqual(crypto.createHash('sha256').update(String(key || '')).digest(), Buffer.from(ADMIN, 'hex'));
 /** يتغير مع كل تحديث للواجهة، فيعرف المتصفح القديم أن هناك نسخة أحدث. */
-const BUILD = ['js/app.js', 'js/extra.js', 'js/voice.js', 'js/settings.js', 'css/style.css', 'css/game.css', 'index.html'].reduce((h, f) => h.update(fs.readFileSync(path.join(PUBLIC, f))), crypto.createHash('md5')).digest('hex').slice(0, 10);
-const CATALOG = `window.CATALOG=${JSON.stringify({ BUILD, PHASES: game.PHASES, OPTS: game.OPTS, CATS: game.CATS, MIN: game.MIN, MAX: game.MAX })};`;
+const BUILD = ['js/app.js', 'js/screens.js', 'js/pfps.js', 'js/art.js', 'js/extra.js', 'js/voice.js', 'js/settings.js', 'css/style.css', 'css/game.css', 'index.html'].reduce((h, f) => h.update(fs.readFileSync(path.join(PUBLIC, f))), crypto.createHash('md5')).digest('hex').slice(0, 10);
+const CATALOG = `window.CATALOG=${JSON.stringify({ BUILD, PHASES: game.PHASES, MODES: game.MODES, OPTS: game.OPTS, ROLES: game.ROLES, CATS: game.CATS, MAX: game.MAX })};`;
 
 function send(res, status, type, body, extra) {
   res.writeHead(status, { 'Content-Type': type, 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'same-origin', 'Cache-Control': 'no-cache', ...extra });
@@ -52,7 +52,7 @@ const server = http.createServer((req, res) => {
 
   const file = url === '/' || /^\/s\/[A-Za-z0-9]{1,8}\/?$/.test(url) ? path.join(PUBLIC, 'index.html') : path.join(PUBLIC, url);
   if (url.includes('\0') || !file.startsWith(PUBLIC + path.sep)) return send(res, 404, TYPES['.txt'], 'غير موجود');
-  serveFile(req, res, file, url.startsWith('/vendor/') ? { 'Cache-Control': 'public, max-age=31536000, immutable' } : {});
+  serveFile(req, res, file, /^\/(vendor|pfp)\//.test(url) ? { 'Cache-Control': 'public, max-age=31536000, immutable' } : {});
 });
 
 /** الضغط مرة واحدة لكل ملف وخارج الخيط الرئيسي: ضغط ملف كبير مع كل طلب كان سيوقف الصوت عن كل الغرف. */
@@ -62,7 +62,7 @@ async function serveFile(req, res, file, extra) {
     const { mtimeMs } = await fs.promises.stat(file);
     const ext = path.extname(file);
     const type = TYPES[ext] || 'application/octet-stream';
-    if (ext === '.gz' || ext === '.png' || !/\bgzip\b/.test(req.headers['accept-encoding'] || '')) return send(res, 200, type, await fs.promises.readFile(file), extra);
+    if (ext === '.gz' || ext === '.png' || ext === '.webp' || !/\bgzip\b/.test(req.headers['accept-encoding'] || '')) return send(res, 200, type, await fs.promises.readFile(file), extra);
     let p = packed.get(file);
     if (!p || p.mtime !== mtimeMs) packed.set(file, p = { mtime: mtimeMs, body: fs.promises.readFile(file).then(gzip) });
     send(res, 200, type, await p.body, { ...extra, 'Content-Encoding': 'gzip', Vary: 'Accept-Encoding' });
@@ -154,12 +154,12 @@ function bucket(size, rate) {
 /** مقطع صوت: يمر فقط إذا كان للمتكلم حق الكلام الآن. */
 function relayVoice(ws, data) {
   const { room, player } = ws;
-  if (!room || !player.mic || data.length < 5 || data.length > 420 || !game.canSpeak(room, player)) return;
+  if (!room || !player.mic || data.length < 5 || data.length > 420 || !game.hears(room, player, player)) return;
   const frame = Buffer.allocUnsafe(data.length + 2);
   frame.writeUInt16LE(player.num & 0xffff, 0);
   data.copy(frame, 2);
   for (const other of socketsOf(room).values()) {
-    if (other !== ws && ws.relay.has(other.player.id) && other.readyState === 1 && other.bufferedAmount < 48_000 && game.canHear(room, other.player)) other.send(frame);
+    if (other !== ws && ws.relay.has(other.player.id) && other.readyState === 1 && other.bufferedAmount < 48_000 && game.hears(room, player, other.player)) other.send(frame);
   }
 }
 

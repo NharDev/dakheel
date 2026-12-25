@@ -16,12 +16,22 @@ const Art = (() => {
       <path fill-rule="evenodd" d="M50 14c9 0 14 3 20 7s13 9 15 17-1 11 0 17-5 11-10 16-9 12-17 13-10-3-17-1-13-5-18-10-10-10-9-18-2-11 1-18 7-13 14-17 12-6 21-6zm0 23a13 13 0 100 26 13 13 0 000-26z" fill="${top}"/><path d="M50 63a13 13 0 01-13-13 13 13 0 0026 0 13 13 0 01-13 13z" fill="${dark}"/>${bits}`;
   }
   const person = ([bg, fg]) => `<rect width="100" height="100" fill="${bg}"/><circle cx="50" cy="39" r="18" fill="${fg}"/><path d="M14 100c0-24 15-36 36-36s36 12 36 36z" fill="${fg}"/>`;
+  /** الصور الجاهزة أرقامها من PICS فصاعدًا، وما دونها رسومات. */
+  const PICS = 1000;
+  const norm = (n) => (n >= PICS ? (n < PICS + PFPS.length ? n : PICS) : n % COUNT);
+  const random = () => PICS + Math.floor(Math.random() * PFPS.length);
   function pfp(look, cls = '') {
+    if (look >= PICS) return `<img class="pfp ${cls}" src="/pfp/${norm(look) - PICS}.webp" alt="" draggable="false" decoding="async">`;
     const n = look % COUNT;
     return `<svg class="pfp ${cls}" viewBox="0 0 100 100" aria-hidden="true">${n < DONUTS.length ? donut(DONUTS[n], n) : person(PEOPLE[n - DONUTS.length])}</svg>`;
   }
 
   const I = {
+    mafia: '<path d="M2 15.500c3 2.300 6.500 3 10 3s7-.7 10-3M5.500 14.500L8 6c1.500-1 2.500.3 4 .3S14.500 5 16 6l2.500 8.500M6.500 12c3.500 1.300 7.500 1.300 11 0"/>',
+    citizen: '<path d="M3 20h18M5 20V10l5-4 5 4v10M15 12h4v8M9 20v-4h2v4M10 11v.1"/>',
+    doctor: '<rect x="3" y="7" width="18" height="13" rx="2"/><path d="M9 7V4h6v3M12 10.500v6M9 13.500h6"/>',
+    sniper: '<circle cx="12" cy="12" r="7"/><path d="M12 2v6M12 16v6M2 12h6M16 12h6"/>',
+    book: '<path d="M4 5c3-1 6-1 8 1 2-2 5-2 8-1v13c-3-1-6-1-8 1-2-2-5-2-8-1zM12 6v13"/>',
     mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v3"/>',
     micoff: '<path d="M9 9v2a3 3 0 004.500 2.600M15 11V6a3 3 0 00-5.700-1.300M5 11a7 7 0 0010.500 6M19 11a7 7 0 01-.7 3M12 18v3M4 3l16 18"/>',
     hand: '<path d="M7 12V6.500a1.500 1.500 0 013 0V11V4.500a1.500 1.500 0 013 0V11V5.500a1.500 1.500 0 013 0V12V8.500a1.500 1.500 0 013 0V15a6 6 0 01-6 6h-1a6 6 0 01-5-2.700L4 14.500a1.600 1.600 0 012.600-1.900z"/>',
@@ -49,5 +59,5 @@ const Art = (() => {
     people: '<circle cx="9" cy="8" r="3.500"/><path d="M2.500 20c0-4 3-6 6.500-6s6.500 2 6.500 6M16 5a3.500 3.500 0 010 6.500M18 14.500c2.500.8 3.500 2.800 3.500 5.500"/>'
   };
   const icon = (k) => `<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.900" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${I[k]}</svg>`;
-  return { pfp, icon, COUNT };
+  return { pfp, icon, norm, random, COUNT, PICS };
 })();

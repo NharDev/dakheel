@@ -30,7 +30,7 @@
     <details><summary>خيارات أكثر</summary><div class="stack">
     ${range('ui', 'width', 'عرض لوحة المحادثة', 260, 520, 10, '')}
     ${pick('ui', 'bar', 'شريط التمرير', { thin: 'رفيع', normal: 'عادي', wide: 'عريض', none: 'مخفي' })}${pick('ui', 'barcolor', 'لون شريط التمرير', { grey: 'رمادي', accent: 'لون التمييز' })}
-    ${check('ui', 'smooth', 'تمرير ناعم')}${check('ui', 'motion', 'حركات الانتقال')}${check('ui', 'splash', 'إعلان كبير عند كشف الدخيل')}
+    ${check('ui', 'smooth', 'تمرير ناعم')}${check('ui', 'motion', 'حركات الانتقال')}${check('ui', 'splash', 'مشاهد كبيرة بين المراحل')}
     ${btn('resetprefs', null, 'أعد شكل الواجهة الأصلي', 'link', 'data-kind="ui"')}</div></details></div>`;
 
   // ---------------------------------------------------------------- قائمة الأجهزة ومقياس المستوى

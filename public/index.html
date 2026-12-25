@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>مين الدخيل؟</title>
-<meta name="description" content="لعبة صوتية مع أصحابك على المتصفح: كلكم يصلكم نفس السؤال إلا واحد. جاوبوا وتناقشوا واكشفوا الدخيل.">
+<meta name="description" content="لعبة صوتية مع أصحابك على المتصفح: اكشفوا الدخيل الذي وصله سؤال مختلف، أو العبوا مافيا بالليل والنهار.">
 <meta property="og:title" content="مين الدخيل؟">
 <meta property="og:description" content="كلكم يصلكم نفس السؤال إلا واحد. ادخل الروم واكشفه.">
 <meta property="og:locale" content="ar_AR">
@@ -17,6 +17,7 @@
 <link rel="stylesheet" href="/css/game.css">
 </head>
 <body>
+<div id="wall" aria-hidden="true"></div>
 <main id="home"></main>
 <div id="room" hidden>
   <header id="top"></header>
@@ -42,10 +43,12 @@
 <div id="toasts" role="alert"></div>
 <script src="/js/prefs.js"></script>
 <script src="/js/catalog.js"></script>
+<script src="/js/pfps.js"></script>
 <script src="/js/art.js"></script>
 <script src="/js/adpcm.js"></script>
 <script src="/js/voice.js"></script>
 <script src="/js/app.js"></script>
+<script src="/js/screens.js"></script>
 <script src="/js/settings.js"></script>
 <script src="/js/extra.js"></script>
 </body>

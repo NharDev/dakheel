@@ -112,8 +112,8 @@ const Voice = (() => {
     api.signal(id, { sid: s.sid, side: 'get', description: pc.localDescription });
   }
   function applySend(id, s) {
-    const p = room && room.players.find((x) => x.id === id);
-    const track = p ? mic.track : null;
+    // السيرفر يحدد لكل لحظة من يسمعني، فصوت المافيا ليلًا لا يصل جهاز غيرهم أصلًا
+    const track = room && room.me.to.includes(id) ? mic.track : null;
     if (s.sender && s.sender.track !== track) s.sender.replaceTrack(track).catch(() => {});
   }
 
@@ -413,6 +413,12 @@ const Sfx = (() => {
     vote() { tone(440, 0, 0.18, 0.12); tone(587, 0.15, 0.3, 0.12); },
     result() { tone(110, 0, 0.9, 0.24, 'triangle', 82); tone(392, 0.5, 0.3, 0.12); tone(494, 0.62, 0.3, 0.12); tone(587, 0.74, 0.6, 0.12); },
     end() { [523, 659, 784, 1047].forEach((f, i) => tone(f, i * 0.13, 0.5, 0.12, 'triangle')); },
+    roles() { tone(73, 0, 2.2, 0.3, 'sawtooth', 55); tone(220, 0.5, 1.6, 0.1, 'triangle', 208); tone(311, 0.9, 1.4, 0.08, 'triangle'); },
+    night() { tone(330, 0, 0.9, 0.1, 'sine', 220); tone(247, 0.5, 1.2, 0.1, 'sine', 165); },
+    morning() { tone(392, 0, 0.4, 0.1, 'triangle'); tone(494, 0.2, 0.4, 0.1, 'triangle'); tone(587, 0.4, 0.8, 0.1, 'triangle'); },
+    turns() { tone(494, 0, 0.12, 0.1); tone(740, 0.1, 0.2, 0.1); },
+    last() { knock(0, 0.5); knock(0.35, 0.5); },
+    out() { tone(196, 0, 1.6, 0.22, 'triangle', 65); },
     tick() { tone(880, 0, 0.06, 0.07); },
     pick() { tone(520, 0, 0.07, 0.08); },
     knock() { knock(0, 0.6); knock(0.18, 0.6); },

@@ -7,10 +7,10 @@ const FRAMES = { '': 'بدون', gold: 'ذهبي', ice: 'جليدي', fire: 'ن�
 const NAME_COLORS = ['', '#e9c46a', '#f2a097', '#8fd6ab', '#7cc8ff', '#c7a6ff', '#ff8fc0'];
 let draft = null; // { look, color, frame, picUrl للمعاينة, pic: لم يتغير | null | data url }
 
-function styler(p) {
-  draft = { name: p.name, look: p.look % Art.COUNT, color: p.color, frame: p.frame, picUrl: p.pic, pic: undefined };
+function styler(p, kind = 'style') {
+  draft = { name: p.name, look: Art.norm(p.look), color: p.color, frame: p.frame, picUrl: p.pic, pic: undefined };
   return `<div class="preview" id="stprev">${stPreview()}</div>
-  <fieldset class="look"><legend>الصورة</legend>${Array.from({ length: Art.COUNT }, (_, i) => `<button type="button" data-act="st" data-key="look" data-v="${i}" aria-label="صورة ${i + 1}" aria-pressed="${!p.pic && i === draft.look}">${Art.pfp(i)}</button>`).join('')}</fieldset>
+  ${btn('pics', null, 'اختر من الصور الجاهزة', 'solid wide', `data-for="${kind}"`)}
   <label class="filebtn">أو ارفع صورة من جهازك<input type="file" id="stfile" accept="image/*"></label>
   <fieldset class="colors"><legend>لون الاسم</legend>${NAME_COLORS.map((c) => `<button type="button" data-act="st" data-key="color" data-v="${c}" style="background:${c || 'var(--ink)'}" aria-label="${c || 'بلا لون'}" aria-pressed="${c === p.color}"></button>`).join('')}<input type="color" id="stcolor" value="${p.color || '#ffffff'}" aria-label="لون آخر"></fieldset>
   <fieldset class="frames"><legend>إطار الصورة</legend>${Object.entries(FRAMES).map(([k, l]) => `<button type="button" data-act="st" data-key="frame" data-v="${k}" aria-pressed="${k === p.frame}">${l}</button>`).join('')}</fieldset>`;
@@ -54,7 +54,7 @@ acts.savestyle = () => {
 /** الإدارة غيّرت اسمه أو صورته: يتغير عنده أيضًا وفي زياراته القادمة. */
 on.identity = (d) => {
   store.set('name', d.name);
-  setLook(d.look % Art.COUNT);
+  setLook(Art.norm(d.look));
   store.set('style', { color: d.color, frame: d.frame, pic: d.pic });
   toast('حدّثت الإدارة اسمك أو شكلك.');
 };
@@ -102,7 +102,7 @@ dialogs.admperson = () => {
   if (!p) return `<h2>غادر الروم</h2>${btn('admin', null, 'ارجع', 'ghost')}`;
   return `<h2>${esc(p.name)}</h2><p>المعرّف المؤقت <b dir="ltr">#${p.tid}</b>، في الروم <b dir="ltr">${r.code}</b></p><form data-form="admedit">
     <div class="two">${field('الاسم', `<input id="stname" name="name" required maxlength="20" value="${esc(p.name)}">`)}${field('لقب تحت الاسم', `<input name="title" maxlength="24" value="${esc(p.title)}">`)}</div>
-    ${styler(p)}
+    ${styler(p, 'admin')}
     <label class="check"><input type="checkbox" name="lock"${p.locked ? ' checked' : ''}> ثبّت الشكل فلا يقدر يغيّره</label>
     <button class="solid wide">طبّق عند الجميع</button></form>
     <div class="acts">${p.host ? '' : btn('admdo', null, 'اجعله المضيف', 'ghost', 'data-op="host"')}${btn('admdo', null, 'أخرجه', 'no', 'data-op="kick"')}${btn('admin', null, 'ارجع', 'ghost')}</div>`;

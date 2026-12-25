@@ -10,7 +10,7 @@ NAMES.slice(0, +n).forEach((name, i) => setTimeout(() => {
   const ws = new WebSocket(base.replace(/^http/, 'ws'));
   const say = (type, payload = {}) => ws.readyState === 1 && ws.send(JSON.stringify({ type, payload }));
   let last = '';
-  ws.on('open', () => say('join', { device: require('crypto').randomBytes(16).toString('hex'), code, name, look: i * 7 }));
+  ws.on('open', () => say('join', { device: require('crypto').randomBytes(16).toString('hex'), code, name, look: 1000 + i * 8 }));
   ws.on('close', () => process.exit(0));
   ws.on('message', (raw, bin) => {
     if (bin) return;
@@ -18,13 +18,16 @@ NAMES.slice(0, +n).forEach((name, i) => setTimeout(() => {
     if (type === 'fail') console.log(name, s.text);
     if (type !== 'state') return;
     if (s.me.check || s.me.afk) say('here');
-    const key = s.phase + (s.round ? s.round.id : '');
+    const key = s.phase + s.turn + (s.round ? s.round.id + s.round.day : '');
     if (key === last || !s.me.in) return;
     last = key;
-    const mates = s.players.filter((p) => p.in && p.id !== s.me.id);
+    const mates = s.players.filter((p) => p.in && p.alive !== false && p.id !== s.me.id);
+    if (s.mode === 'mafia' && !s.me.alive) return;
     setTimeout(() => {
       if (s.phase === 'write') say('answer', { round: s.round.id, id: any(mates).id, text: s.round.type === 'num' ? String(1 + Math.floor(Math.random() * 20)) : any(WORDS) });
       if (s.phase === 'talk') setTimeout(() => say('ready', { on: true }), 4000);
+      if (s.phase === 'night' && s.me.targets && s.me.targets.length) say('pick', { id: s.round.picks.length ? s.round.picks[0].to : any(s.me.targets) });
+      if (s.turn === s.me.id || s.phase === 'last') setTimeout(() => say('pass'), 3000);
       if (s.phase === 'vote') say('vote', { id: any(mates).id });
     }, 1000 + Math.random() * 3000);
   });

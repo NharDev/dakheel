@@ -10,7 +10,7 @@ function table(n = 4, opts = {}) {
   const { room, player } = g.createRoom({ name: 'ل0', device: dev() });
   const ps = [player];
   for (let i = 1; i < n; i++) ps.push(g.joinRoom({ code: room.code, name: `ل${i}`, device: dev() }).player);
-  g.act(room, player, 'opts', { cats: ['food'], ...opts });
+  g.act(room, player, 'opts', { cats: ['food'], turn: 0, ...opts });
   return { room, ps, host: player };
 }
 const answerAll = (room, ps) => ps.forEach((p, i) => g.act(room, p, 'answer', { round: room.round.id, text: `جواب ${i}` }));
@@ -63,14 +63,14 @@ test('النقاط: كشف الدخيل بنقطة، ونجاته بنقطتين
 
 test('الصوت مقفل وقت الكتابة ومفتوح بعدها، والمكتوم لا يُسمع', () => {
   const { room, ps, host } = table(3);
-  assert.ok(g.canSpeak(room, ps[1]));
+  assert.ok(g.hears(room, ps[1], host));
   g.act(room, host, 'start', {});
-  assert.ok(!g.canSpeak(room, ps[1]));
+  assert.ok(!g.hears(room, ps[1], host));
   assert.ok(g.act(room, ps[1], 'chat', { text: 'سؤالي هو' }).error);
   answerAll(room, ps);
-  assert.ok(g.canSpeak(room, ps[1]));
+  assert.ok(g.hears(room, ps[1], host));
   g.act(room, host, 'mute', { id: ps[1].id, on: true });
-  assert.ok(!g.canSpeak(room, ps[1]));
+  assert.ok(!g.hears(room, ps[1], host));
 });
 
 test('انتهاء الوقت يكمل اللعبة حتى النتيجة النهائية ثم من جديد', () => {
