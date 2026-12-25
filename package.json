@@ -1,0 +1,1 @@
+{"name":"dakheel","version":"1.0.0","private":true,"main":"server.js","scripts":{"start":"node run.js","test":"node --test"},"engines":{"node":">=18"},"dependencies":{"ws":"^8.18.0"}}

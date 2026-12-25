@@ -1,0 +1,555 @@
+/* global CATALOG, Art, Voice, Sfx, Prefs, Admin */
+const { PHASES, OPTS, CATS, MIN, MAX } = CATALOG;
+const $ = (s, r = document) => r.querySelector(s);
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+const icon = Art.icon;
+const NET = ['اتصال جيد', 'اتصال متوسط', 'اتصال ضعيف'];
+
+let ws;
+let S = null; // آخر حالة من السيرفر
+let skew = 0;
+let chats = [];
+let tab = 'chat';
+let unread = 0;
+let session = null; // { code, token }
+let wantMic = false;
+let selfTalking = false;
+let retry = 0;
+let waiting = null; // { code } على الباب بانتظار المضيف
+let beatAt = 0;
+let editing = ''; // رقم الجولة التي يعدّل فيها جوابه
+let autoSent = ''; // رقم الجولة التي أُرسلت مسودتها وحدها عند انتهاء الوقت
+const store = {
+  get: (k, s = localStorage) => { try { return JSON.parse(s.getItem(k)); } catch { return null; } },
+  set: (k, v, s = localStorage) => { try { s.setItem(k, JSON.stringify(v)); } catch { /* التخزين مقفل */ } },
+  del: (k, s = localStorage) => { try { s.removeItem(k); } catch { /* التخزين مقفل */ } }
+};
+let myLook = store.get('look');
+if (!Number.isInteger(myLook) || myLook < 0 || myLook >= Art.COUNT) myLook = Math.floor(Math.random() * 8);
+const setLook = (n) => { myLook = n; store.set('look', n); };
+const myCard = () => { const s = store.get('style') || {}; return { look: myLook, color: s.color, frame: s.frame, pic: s.pic }; };
+
+const wsReady = () => !!ws && ws.readyState === 1;
+/** صورة الشخص: المرفوعة أو الافتراضية، مع إطارها. */
+const face = (p) => (p.pic ? `<img class="pfp ${p.frame ? `fr-${p.frame}` : ''}" src="${esc(p.pic)}" alt="">` : Art.pfp(p.look, p.frame ? `fr-${p.frame}` : ''));
+const nameTag = (p, more = '') => `<b${p.color ? ` style="color:${p.color}"` : ''}>${esc(p.name)}${more}</b>`;
+const say = (type, payload = {}) => { if (wsReady()) ws.send(JSON.stringify({ type, payload })); else toast('انقطع الاتصال، نحاول الآن.'); };
+const byId = (id) => S.players.find((p) => p.id === id);
+/** من خرج من الروم يبقى اسمه في جولته، بصورة رمادية. */
+const who = (id, name) => byId(id) || { id, name, look: 8, num: -1, gone: true };
+const clock = (at) => new Date(at).toLocaleTimeString('ar', { hour: '2-digit', minute: '2-digit' });
+const mmss = (ms) => { const s = Math.max(0, Math.ceil(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+
+function toast(text) {
+  const t = document.createElement('div');
+  t.textContent = text;
+  $('#toasts').append(t);
+  setTimeout(() => t.remove(), 3800);
+}
+/** يحدّث الجزء فقط إذا تغير، ويحافظ على التركيز لمستخدمي لوحة المفاتيح. */
+function paint(el, html) {
+  if (el._html === html) return;
+  const a = document.activeElement;
+  const key = el.contains(a) && a.dataset.k;
+  el._html = html;
+  el.innerHTML = html;
+  if (key) $(`[data-k="${CSS.escape(key)}"]`, el)?.focus();
+}
+const btn = (act, ic, label, cls = '', data = '') => `<button type="button" class="${cls}" data-act="${act}" data-k="${act}" aria-label="${label}" ${data}>${ic ? icon(ic) : ''}<span>${label}</span></button>`;
+
+// ------------------------------------------------------------------ الاتصال
+
+function connect(then) {
+  beatAt = 0;
+  ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}`);
+  ws.binaryType = 'arraybuffer';
+  ws.onopen = () => { retry = 0; if (Admin.key) say('admin', { key: Admin.key }); then && then(); };
+  ws.onmessage = ({ data }) => {
+    if (typeof data !== 'string') return Voice.receive(data);
+    const { type, payload } = JSON.parse(data);
+    if (on[type]) on[type](payload);
+  };
+  ws.onclose = (e) => {
+    const update = !!e && e.code === 4001; // السيرفر يتحدّث، والروم محفوظ عنده
+    if (waiting) { const { code } = waiting; waiting = null; home(code); return toast('انقطع الاتصال أثناء الانتظار، جرّب مرة ثانية.'); }
+    if (!session) return;
+    document.body.classList.add('offline');
+    if (update) document.body.classList.add('updating');
+    setTimeout(() => connect(() => say('join', { code: session.code, token: session.token, device: Prefs.device, keep: true, mic: wantMic })), update ? 500 + Math.random() * 700 : Math.min(8000, 700 * 2 ** retry++));
+  };
+}
+/** نبضة من جهة المتصفح: إذا لم يرد السيرفر 15 ثانية فالاتصال ميت ولو بدا مفتوحًا، فنعيده. */
+setInterval(() => {
+  if (!wsReady() || !(session || waiting)) return;
+  if (!beatAt) { beatAt = Date.now(); ws.send('{"type":"beat"}'); } else if (Date.now() - beatAt > 15_000) lost();
+}, 5000);
+function lost() {
+  if (!ws || ws.readyState > 1) return;
+  const dead = ws;
+  const { onclose } = dead;
+  dead.onclose = dead.onmessage = null;
+  dead.close();
+  onclose();
+}
+addEventListener('offline', lost);
+
+/** نخبر الحارس أن صاحب الجهاز يتحرك أو يتكلم. */
+let aliveAt = 0;
+function active(talk) {
+  if (!S || Date.now() - aliveAt < 10_000 || !wsReady()) return;
+  aliveAt = Date.now();
+  ws.send(JSON.stringify({ type: 'alive', payload: { talk } }));
+}
+for (const k of ['pointerdown', 'pointermove', 'keydown', 'wheel', 'touchstart']) addEventListener(k, () => active(false), { passive: true });
+
+function enter(type, payload) {
+  Voice.unlock().catch(() => {});
+  const go = () => say(type, { ...payload, device: Prefs.device });
+  if (wsReady()) go(); else connect(go);
+}
+function quit(text) {
+  session = null;
+  if ($('#check').open) $('#check').close();
+  S = null;
+  wantMic = false;
+  Voice.quit();
+  store.del('session', sessionStorage);
+  if ($('#dlg').open) $('#dlg').close();
+  $('#splash').hidden = true;
+  history.replaceState(null, '', '/');
+  document.title = 'مين الدخيل؟';
+  document.body.classList.remove('offline', 'updating', 'sideopen');
+  home();
+  if (text) toast(text);
+}
+
+const on = {
+  beat() { beatAt = 0; },
+  waiting(d) { waiting = d; home(); },
+  refused(d) { const { code } = waiting || {}; waiting = null; home(code); toast(d.text); },
+  joined(d) {
+    waiting = null;
+    session = { code: d.code, token: d.token };
+    document.body.classList.remove('offline', 'updating');
+    $('#update').hidden = d.build === CATALOG.BUILD;
+    store.set('session', session, sessionStorage);
+    store.set('seat', session);
+    history.replaceState(null, '', `/s/${d.code}`);
+    if (wantMic) say('mic', { on: true });
+    Voice.rejoin();
+  },
+  state(s) {
+    const first = !S;
+    S = s;
+    skew = s.now - Date.now();
+    if (first) { $('#home').hidden = true; $('#home').innerHTML = ''; $('#room').hidden = false; }
+    Voice.sync(s);
+    render();
+    if (first && store.get('micback', sessionStorage)) { store.del('micback', sessionStorage); toggleMic(); }
+  },
+  history(h) { chats = h.chat; if (S) panel(); },
+  chat(m) {
+    if (chats.some((x) => x.id === m.id)) return;
+    chats.push(m);
+    if (!m.sys && (tab !== 'chat' || !$('#side').getClientRects().length)) unread++;
+    if (S) { panel(); tabs(); bar(); }
+  },
+  rtc: (d) => Voice.onsignal(d),
+  peer_reset: (d) => { Voice.reset(d.id); if (S) Voice.sync(S); },
+  note: (d) => toast(d.text),
+  fail(d) {
+    toast(d.text);
+    if (S) { $('#play')._html = null; render(); }
+    if (d.code === 'no_room' || d.code === 'need_name') {
+      const code = session && session.code;
+      if (session) quit();
+      store.del('seat');
+      if (d.code === 'need_name' && code) home(code);
+    }
+  },
+  fx(d) {
+    Sfx.play(d.kind);
+    if (d.kind === 'knock') toast(`${d.name} يحاول الدخول (${d.why})`);
+    // الكشف يحتاج حالة النتيجة، وهي تصل بعد الإشارة مباشرة
+    if (splash[d.kind] && Prefs.ui.splash) setTimeout(() => S && splash[d.kind](d), 60);
+  },
+  kicked: (d) => quit(`أُخرجت من الروم: ${d.why}`),
+  replaced: () => quit('فُتحت اللعبة من نافذة أخرى.')
+};
+
+let splashTimer;
+function show(html, cls, ms) {
+  const el = $('#splash');
+  el.className = cls;
+  el.innerHTML = html;
+  el.hidden = false;
+  clearTimeout(splashTimer);
+  splashTimer = setTimeout(() => { el.hidden = true; }, ms);
+}
+const splash = {
+  result() {
+    const r = S.round;
+    if (!r || r.void || !r.odd) return;
+    show(`<p>الدخيل هو</p><span class="halo">${face(who(r.odd, r.oddName))}</span><b>${esc(r.oddName)}</b><p>${r.caught ? 'وانكشف' : 'ونجا منكم'}</p>`, 'reveal', 3200);
+  }
+};
+
+// ------------------------------------------------------------------ الصفحة الأولى
+
+let homeTab = 'create';
+function lookPicker() {
+  return `<fieldset class="look"><legend>صورتك</legend>${Array.from({ length: Art.COUNT }, (_, i) => `<button type="button" data-act="look" data-n="${i}" aria-label="صورة ${i + 1}" aria-pressed="${i === myLook}">${Art.pfp(i)}</button>`).join('')}</fieldset>`;
+}
+function home(code = (/^\/s\/([A-Za-z0-9]+)/.exec(location.pathname) || [])[1]) {
+  $('#room').hidden = true;
+  const el = $('#home');
+  el.hidden = false;
+  if (waiting) {
+    el.innerHTML = `<div class="intro"><h1>على الباب</h1><p>وصل طلبك إلى المضيف، وتدخل فور موافقته.</p></div><div class="desk">${btn('cancel_wait', null, 'ألغِ الطلب', 'ghost')}</div>`;
+    return;
+  }
+  const seat = store.get('seat');
+  const me = `<label>اسمك<input name="name" required maxlength="20" autocomplete="nickname" value="${esc(store.get('name') || '')}"></label>${lookPicker()}`;
+  const back = seat && (!code || seat.code === code) ? `<button type="button" class="ghost wide" data-act="resume">ارجع إلى مقعدك في الروم <bdi>${esc(seat.code)}</bdi></button>` : '';
+  const form = code ? 'join' : homeTab;
+  el.innerHTML = `<div class="intro"><div class="row7" aria-hidden="true"><i></i><i></i><i></i><i class="x"></i><i></i></div><h1>مين الدخيل؟</h1><p>${code ? `أصحابك في الروم <bdi>${esc(code.toUpperCase())}</bdi>. اكتب اسمك وادخل.` : 'كلكم يصلكم نفس السؤال، إلا واحد. جاوبوا، اسمعوا بعض، واكشفوا مين سؤاله غير.'}</p></div>
+  <div class="desk">${code ? '' : `<div class="switch">${[['create', 'افتح روم'], ['code', 'عندي رمز']].map(([k, l]) => `<button type="button" data-act="hometab" data-t="${k}" aria-pressed="${k === homeTab}">${l}</button>`).join('')}</div>`}
+  ${form === 'join' ? `<form data-form="join"><input type="hidden" name="code" value="${esc(code)}">${me}<button class="solid wide">ادخل الروم</button></form>`
+    : form === 'code' ? '<form data-form="code"><input name="code" required maxlength="5" minlength="5" autocapitalize="characters" autocomplete="off" dir="ltr" class="code" aria-label="رمز الروم" placeholder="ABCDE"><button class="solid wide">التالي</button></form>'
+      : `<form data-form="create">${me}<button class="solid wide">افتح الروم</button></form>`}
+  ${back}${code ? '<button type="button" class="link" data-act="fresh">أريد فتح روم جديد</button>' : ''}</div>
+  <div class="foot">${btn('dlg', 'gear', 'الإعدادات', 'link', 'data-kind="sound"')}${Admin.key ? btn('admin', 'shield', 'لوحة الأدمن', 'link') : ''}</div>`;
+}
+
+// ------------------------------------------------------------------ الروم
+
+function render() {
+  document.body.dataset.phase = S.phase;
+  top_();
+  nowLine();
+  queue();
+  play();
+  seats();
+  tabs();
+  panel();
+  bar();
+  live();
+  const c = $('#check');
+  const ask = S.me.check || S.me.afk;
+  document.title = ask ? 'هل أنت هنا؟' : `${PHASES[S.phase]} | مين الدخيل؟`;
+  if (ask) {
+    paint(c, `<h2>هل أنت هنا؟</h2><p>${S.me.afk ? 'سُجّلت AFK لأنك لم ترد، وتكمل اللعبة بدونك.' : 'إذا لم ترد خلال <time data-end="' + S.me.check + '"></time> تكمل اللعبة بدونك.'}</p>${btn('here', null, S.me.afk ? 'رجعت' : 'أنا هنا', 'solid wide')}`);
+    if (!c.open) c.showModal();
+  } else if (c.open) c.close();
+}
+
+function top_() {
+  const ic = (act, i, l, d) => btn(act, i, l, 'ic', `title="${l}" ${d}`);
+  paint($('#top'), `<div class="brand"><h1>مين الدخيل؟</h1><button type="button" class="link codebtn" data-act="copy" data-k="copytop" title="انسخ الرابط"><bdi>${S.code}</bdi>${icon(S.locked ? 'lock' : 'copy')}</button></div>
+  <div class="tools">${btn('copy', 'plus', 'ادعُ أصحابك', S.phase === 'lobby' ? 'ghost' : 'solid')}${S.me.host ? ic('dlg', 'shield', 'إدارة الروم', 'data-kind="guard"') : ''}${Admin.key ? ic('admin', 'crown', 'لوحة الأدمن', '') : ''}${ic('dlg', 'gear', 'الإعدادات', 'data-kind="sound"')}${ic('dlg', 'leave', 'خروج', 'data-kind="leave"')}</div>`);
+}
+function nowLine() {
+  paint($('#now'), Voice.locked() ? `<div class="line"><p>صوت الروم متوقف في متصفحك.</p><div>${btn('unlock', null, 'شغّل الصوت', 'solid')}</div></div>` : '');
+}
+function queue() {
+  paint($('#queue'), S.waiting.length ? `<ul>${S.waiting.map((w) => `<li class="door"><div class="face">${Art.pfp(w.look)}</div><p><b>${esc(w.name)}</b> يحاول الدخول<span>${esc(w.why)}</span></p><div>${btn('admit', null, 'وافق', 'yes', `data-id="${w.id}" data-v="1"`)}${btn('admit', null, 'ارفض', 'no', `data-id="${w.id}"`)}</div></li>`).join('')}</ul>` : '');
+}
+
+/** رأس المرحلة: رقم الجولة واسم المرحلة والوقت. */
+const head = (note = '') => `<div class="qhead"><span>الجولة ${S.no} من ${S.opts.rounds}</span><b>${PHASES[S.phase]}</b>${S.endsAt ? `<time data-end="${S.endsAt}" data-total="1"></time>` : `<span>${note || 'بلا وقت'}</span>`}</div>`;
+const LABEL = { rounds: ['عدد الجولات', (n) => n], write: ['وقت الكتابة', (n) => `${n} ث`], talk: ['وقت النقاش', (n) => (n ? `${n / 60} د` : 'مفتوح')], vote: ['وقت التصويت', (n) => `${n} ث`] };
+
+const screens = {
+  lobby() {
+    const o = S.opts;
+    const n = S.players.filter((p) => p.on && !p.afk).length;
+    const pick = (k) => seg(LABEL[k][0], `o-${k}`, OPTS[k].map((v) => [v, LABEL[k][1](v)]), o[k], `data-opt="${k}"`);
+    const flag = (k, l) => `<label class="check"><input type="checkbox" data-opt="${k}" data-k="o${k}"${o[k] ? ' checked' : ''}> ${l}</label>`;
+    const set = S.me.host ? `<div class="setup"><fieldset class="cats"><legend>أنواع الأسئلة</legend><div>${Object.entries(CATS).map(([k, l]) => `<label><input type="checkbox" data-cat="${k}" data-k="c${k}"${o.cats.includes(k) ? ' checked' : ''}><span>${l}</span></label>`).join('')}</div></fieldset>
+      <div class="pair2">${pick('rounds')}${pick('talk')}${pick('write')}${pick('vote')}</div>${flag('show', 'اكشف سؤال الأغلبية وقت النقاش')}${flag('quiet', 'اكتم المايكات وقت الكتابة')}</div>`
+      : `<p class="sum">${o.rounds} جولات، ${o.write} ثانية للكتابة، و${o.talk ? `${o.talk / 60} دقيقة للنقاش` : 'نقاش بلا وقت'}. الأسئلة: ${o.cats.map((c) => CATS[c]).join('، ')}.</p>`;
+    return `<section class="lobby"><div class="invite"><p>رمز الروم</p><strong dir="ltr">${S.code}</strong>${btn('copy', 'copy', 'انسخ رابط الدعوة', 'solid', 'data-k="copybig"')}</div>
+      <ol class="how"><li>الكل يجاوب على نفس السؤال، وواحد سؤاله مختلف ولا يعرف.</li><li>تنكشف الأجوبة، وتتناقشون بالصوت.</li><li>تصوّتون: من كشفه يأخذ نقطة، وإن نجا أخذ نقطتين.</li></ol>
+      ${set}${n < MIN ? `<p class="sum strong">نحتاج ${MIN} لاعبين على الأقل لنبدأ.</p>` : S.me.host ? '' : '<p class="sum strong">بانتظار المضيف ليبدأ.</p>'}</section>`;
+  },
+  write() {
+    const r = S.round;
+    if (!S.me.in) return `<section class="q">${head()}<h2>دخلت أثناء الجولة</h2><p class="sub">تتفرج على هذه، وتلعب من الجولة القادمة.</p></section>`;
+    const sent = S.me.answer && editing !== r.id;
+    const list = S.players.filter((p) => p.in);
+    const form = sent ? `<div class="sent"><p>${esc(S.me.answer)}</p>${btn('edit', 'pen', 'عدّل جوابك', 'link')}</div>`
+      : r.type === 'who' ? `<div class="whos">${list.map((p) => `<button type="button" data-act="who" data-id="${p.id}"><span class="face">${face(p)}</span><span>${esc(p.name)}</span></button>`).join('')}</div>`
+        : `<form data-form="answer" class="ansform"><input id="ans" name="text" required maxlength="80" autocomplete="off" ${r.type === 'num' ? 'inputmode="decimal" placeholder="اكتب رقمًا"' : 'placeholder="اكتب جوابك"'} aria-label="جوابك" value="${esc(S.me.answer)}"><button class="solid">أرسل</button></form>`;
+    return `<section class="q">${head()}<h2>${esc(S.me.question)}</h2>${form}<p class="sub">${sent ? 'وصل جوابك. ننتظر الباقين.' : 'قد تكون أنت الدخيل. لا تقل سؤالك لأحد.'}</p></section>`;
+  },
+  talk() {
+    const on = S.players.filter((p) => p.in && p.on && !p.afk);
+    const need = Math.floor(on.length / 2) + 1;
+    return `<section class="q">${head()}${question()}<p class="sub">اسألوا بعض ليش هذا الجواب. التصويت يبدأ عندما يجهز ${need}، والجاهزون الآن ${on.filter((p) => p.done).length}.</p></section>${cards()}`;
+  },
+  vote() {
+    const on = S.players.filter((p) => p.in && p.on && !p.afk);
+    return `<section class="q">${head()}<h2>${S.me.in ? 'مين الدخيل؟' : 'اللاعبون يصوّتون'}</h2><p class="sub">${S.round.question ? `السؤال كان: ${esc(S.round.question)}` : S.me.in ? `سؤالك كان: ${esc(S.me.question)}` : ''}</p><p class="sub">${S.me.in ? (S.me.vote ? 'سُجّل صوتك، وتقدر تغيّره حتى ينتهي التصويت.' : 'اضغط على صاحب الجواب الغريب.') : ''} صوّت ${on.filter((p) => p.done).length} من ${on.length}.</p></section>${cards()}`;
+  },
+  result() {
+    const r = S.round;
+    const next = S.me.host ? btn('skip', null, r.void ? 'أعد الجولة' : S.no >= S.opts.rounds ? 'النتيجة النهائية' : 'الجولة التالية', 'solid') : '';
+    if (r.void) return `<section class="q">${head()}<h2>${esc(r.void)}</h2>${next}</section>`;
+    const o = who(r.odd, r.oddName);
+    return `<section class="q res">${head()}<div class="odd"><span class="halo">${face(o)}</span><div><p>${r.caught ? 'انكشف الدخيل' : 'نجا الدخيل'}</p><h2>${esc(r.oddName)}</h2></div></div>
+      <div class="two qs"><p><small>سؤال الكل</small>${esc(r.question)}</p><p class="x"><small>سؤال الدخيل</small>${esc(r.other)}</p></div>${next}</section>${cards()}`;
+  },
+  end() {
+    const list = [...S.players].sort((a, b) => b.score - a.score);
+    const top = list[0].score;
+    const wins = list.filter((p) => p.score === top);
+    return `<section class="q">${top ? `<p class="sub">${wins.length > 1 ? 'تعادل في المركز الأول' : 'الفائز'}</p><h2 class="win">${wins.map((p) => esc(p.name)).join(' و')}</h2>` : '<h2>لا أحد أخذ نقاطًا</h2>'}
+      <ol class="rank">${list.map((p) => `<li class="${top && p.score === top ? 'first' : ''}"><b>${list.findIndex((x) => x.score === p.score) + 1}</b><span class="face">${face(p)}</span>${nameTag(p, p.id === S.me.id ? ' (أنت)' : '')}<em>${p.score}</em></li>`).join('')}</ol>
+      ${S.me.host ? btn('lobby', null, 'العبوا من جديد', 'solid wide') : '<p class="sub">بانتظار المضيف للعبة جديدة.</p>'}</section>`;
+  }
+};
+/** وقت النقاش: سؤال الأغلبية إن كان مكشوفًا، وتنبيه خاص بالدخيل لا يراه غيره. */
+function question() {
+  const q = S.round.question;
+  if (!q) return `<h2>${S.me.in ? esc(S.me.question) : 'تناقشوا في الأجوبة'}</h2>${S.me.in ? '<p class="sub">هذا سؤالك أنت، وقد لا يكون سؤال الباقين.</p>' : ''}`;
+  return `<h2>${esc(q)}</h2>${S.me.in && S.me.question !== q ? `<div class="secret"><b>أنت الدخيل</b><p>سؤالك كان: ${esc(S.me.question)}<br>لا أحد يرى هذا غيرك. أقنعهم أنك جاوبت على سؤالهم.</p></div>` : ''}`;
+}
+function cards() {
+  const r = S.round;
+  const voting = S.phase === 'vote' && S.me.in;
+  const over = S.phase === 'result';
+  return `<section class="cards">${r.answers.map((a) => {
+    const p = who(a.id, a.name);
+    const mine = a.id === S.me.id;
+    const votes = over ? r.votes.filter((v) => v.to === a.id) : [];
+    const pts = over && r.points[a.id];
+    return `<button type="button" class="card${over && r.odd === a.id ? ' x' : ''}${S.me.vote === a.id && !over ? ' picked' : ''}${p.on === false ? ' away' : ''}" data-act="${voting ? 'vote' : 'person'}" data-id="${a.id}" data-k="a${a.id}" data-num="${p.num}" ${voting && mine ? 'disabled' : ''} ${voting ? `aria-pressed="${S.me.vote === a.id}"` : ''}>
+      <span class="halo">${face(p)}${p.mic ? `<i>${icon('mic')}</i>` : ''}</span><span class="txt">${nameTag(p, mine ? ' (أنت)' : '')}<strong${a.text ? '' : ' class="none1"'}>${esc(a.text) || 'لم يجب'}</strong></span>
+      ${p.done && !over ? `<i class="ok" title="${S.phase === 'vote' ? 'صوّت' : 'جاهز'}">${icon('check')}</i>` : ''}${pts ? `<em class="pts" dir="ltr">+${pts}</em>` : ''}
+      ${votes.length ? `<small class="by">صوّت له: ${votes.map((v) => esc(v.name)).join('، ')}</small>` : ''}</button>`;
+  }).join('')}</section>`;
+}
+function play() {
+  const el = $('#play');
+  // التركيز على خانة الجواب مرة واحدة في كل جولة، وعلى الجوال لا نفتح لوحة المفاتيح في وجهه
+  paint(el, screens[S.phase]());
+  const key = `${S.phase}${S.round && S.round.id}${editing}`;
+  if (el.dataset.key !== key) {
+    el.dataset.key = key;
+    $('#court').scrollTo({ top: 0, behavior: 'instant' });
+    if (S.phase === 'write' && matchMedia('(pointer:fine)').matches) $('#ans')?.focus();
+  }
+}
+
+function seat(p) {
+  const badge = p.silenced ? `<i class="bad" title="مكتوم">${icon('quiet')}</i>` : p.mic ? `<i title="المايك مفتوح">${icon('mic')}</i>` : '';
+  const line = !p.on ? 'غير متصل' : p.afk ? 'AFK' : S.phase === 'write' && p.in ? (p.done ? 'جاوب' : 'يكتب') : S.round && !p.in && S.phase !== 'end' ? 'يتفرج' : p.host ? 'المضيف' : '';
+  return `<button type="button" class="seat${p.on && !p.afk ? '' : ' away'}${S.phase === 'write' && p.done ? ' done' : ''}" data-act="person" data-id="${p.id}" data-k="p${p.id}" data-num="${p.num}">
+    <span class="halo">${face(p)}${badge}</span><span class="plate">${nameTag(p, p.id === S.me.id ? ' (أنت)' : '')}${p.title ? `<em class="ttl">${esc(p.title)}</em>` : ''}<small>${line}</small></span></button>`;
+}
+/** في الكتابة والبداية كل اللاعبين هنا. بعدها تصير البطاقات هي المقاعد، ويبقى هنا المتفرجون. */
+function seats() {
+  const all = ['lobby', 'write'].includes(S.phase) || (S.round && S.round.void);
+  const list = S.phase === 'end' ? [] : S.players.filter((p) => all || !p.in);
+  paint($('#seats'), list.length ? `${all ? '' : '<h3>يتفرجون</h3>'}<div class="seats">${list.map(seat).join('')}</div>` : '');
+}
+
+function tabs() {
+  const list = [['chat', 'المحادثة', unread], ['people', 'اللاعبون', S.players.length]];
+  paint($('#tabs'), list.map(([k, l, c]) => `<button type="button" data-act="tab" data-tab="${k}" data-k="t${k}" aria-pressed="${tab === k}">${l}${c ? ` <em>${c}</em>` : ''}</button>`).join('') + btn('side', 'x', 'أغلق', 'closer'));
+  $('#chatform').hidden = tab !== 'chat';
+  const shut = S.phase === 'write' && S.opts.quiet;
+  $('#chattext').disabled = shut;
+  $('#chattext').placeholder = shut ? 'تعود المحادثة بعد الكتابة' : 'اكتب رسالة';
+}
+function panel() {
+  const el = $('#panel');
+  const stick = el.scrollHeight - el.scrollTop - el.clientHeight < 60 || el.dataset.tab !== tab;
+  if (tab === 'chat') {
+    paint(el, chats.map((m) => (m.sys ? `<p class="sys">${esc(m.text)}</p>` : `<article class="msg"><b${m.color ? ` style="color:${m.color}"` : ''}>${esc(m.name)}</b><small>${clock(m.at)}</small><p>${esc(m.text)}</p></article>`)).join(''));
+  } else {
+    paint(el, [...S.players].sort((a, b) => b.score - a.score).map((p) => `<button type="button" class="row${p.on && !p.afk ? '' : ' away'}" data-act="person" data-id="${p.id}" data-k="r${p.id}" data-num="${p.num}"><span class="face">${face(p)}</span><span class="nm">${nameTag(p)}<small>${[p.host ? 'المضيف' : '', p.on ? (p.afk ? 'AFK' : '') : 'غير متصل'].filter(Boolean).join('، ')}</small></span>${p.silenced ? icon('quiet') : p.mic ? icon('mic') : ''}${p.on ? `<i class="net n${p.net}" role="img" aria-label="${NET[p.net]}" title="${NET[p.net]}"></i>` : ''}<em class="score">${p.score}</em></button>`).join(''));
+  }
+  el.dataset.tab = tab;
+  if (stick && tab === 'chat') el.scrollTo({ top: el.scrollHeight, behavior: 'instant' });
+}
+
+function bar() {
+  const mic = Voice.on
+    ? btn('mic', 'mic', S.me.speak ? 'المايك مفتوح' : S.phase === 'write' ? 'صامت وقت الكتابة' : 'مكتوم', S.me.speak ? 'live' : 'wait')
+    : btn('mic', 'micoff', 'افتح المايك', S.phase === 'lobby' && S.me.host ? '' : 'solid');
+  const h = S.me.host;
+  const ready = S.phase === 'talk' && S.me.in ? btn('ready', 'vote', S.me.ready ? 'لست جاهزًا' : 'جاهز للتصويت', S.me.ready ? 'active' : '') : '';
+  const few = S.players.filter((p) => p.on && !p.afk).length < MIN;
+  const go = h && S.phase === 'lobby' ? btn('start', 'next', 'ابدأ اللعبة', few ? '' : 'solid', few ? 'disabled' : '') : '';
+  const skip = h && ['write', 'talk', 'vote'].includes(S.phase) ? btn('skip', 'next', { write: 'أنهِ الكتابة', talk: 'ابدأ التصويت', vote: 'أنهِ التصويت' }[S.phase]) : '';
+  const stop = h && !['lobby', 'end'].includes(S.phase) ? btn('dlg', 'x', 'أوقف اللعبة', '', 'data-kind="stop"') : '';
+  paint($('#bar'), `<div class="dock">${mic}${ready}${btn('side', 'chat', unread ? `المحادثة (${unread})` : 'المحادثة', 'sider')}</div>${go || skip || stop ? `<div class="dock">${go}${skip}${stop}</div>` : ''}`);
+}
+
+/** ما يتغير بين رسائل السيرفر: العدّادات وهالة المتكلم وإرسال المسودة قبل انتهاء الوقت. */
+let lastTick = 0;
+function live() {
+  if (!S) return;
+  const t = Date.now() + skew;
+  document.querySelectorAll('[data-end]').forEach((e) => {
+    const left = +e.dataset.end - t;
+    const text = mmss(left);
+    if (e.textContent !== text) e.textContent = text;
+    e.classList.toggle('hot', left < 10_000);
+  });
+  document.querySelectorAll('[data-num]').forEach((e) => {
+    const mine = e.dataset.id === S.me.id;
+    e.classList.toggle('talking', mine ? selfTalking : Voice.speaking(+e.dataset.num, e.dataset.id));
+  });
+  const left = S.endsAt - t;
+  if (S.endsAt && ['write', 'vote'].includes(S.phase) && left > 0 && left < 5000 && lastTick !== Math.ceil(left / 1000)) { lastTick = Math.ceil(left / 1000); Sfx.play('tick'); }
+  if (S.phase === 'write' && S.endsAt && left < 1300 && autoSent !== S.round.id) {
+    autoSent = S.round.id;
+    const v = $('#ans')?.value.trim();
+    if (v && v !== S.me.answer) forms.answer({ text: v });
+  }
+}
+setInterval(live, 150);
+
+// ------------------------------------------------------------------ النوافذ
+
+/** اختيار من خيارات قليلة ظاهرة كلها. o: كائن أو أزواج [قيمة، نص]. */
+const seg = (label, name, o, sel, attr = '') => `<fieldset class="seg"><legend>${label}</legend><div>${(Array.isArray(o) ? o : Object.entries(o)).map(([k, l]) => `<label><input type="radio" name="${name}" value="${k}" data-k="${name}${k}"${k === sel ? ' checked' : ''} ${attr}><span>${l}</span></label>`).join('')}</div></fieldset>`;
+const slider = (label, v, min, max, step, unit, attr) => `<label class="range"><span>${label}<output>${v}${unit}</output></span><input type="range" min="${min}" max="${max}" step="${step}" value="${v}" style="--p:${((v - min) / (max - min)) * 100}%" data-unit="${unit}" ${attr}></label>`;
+document.addEventListener('input', ({ target: e }) => {
+  if (e.type !== 'range') return;
+  e.style.setProperty('--p', `${((e.value - e.min) / (e.max - e.min)) * 100}%`);
+  $('output', e.parentElement).textContent = e.value + e.dataset.unit;
+});
+const field = (label, html) => `<label>${label}${html}</label>`;
+const options = (o, sel) => Object.entries(o).map(([k, l]) => `<option value="${k}"${k === sel ? ' selected' : ''}>${esc(l)}</option>`).join('');
+
+const opened = {}; // ما يُنفَّذ بعد فتح نافذة معينة
+const dialogs = {
+  guard() {
+    const g = S.guard;
+    const box = (k, l) => `<label class="check"><input type="checkbox" data-guard="${k}"${g[k] ? ' checked' : ''}> ${l}</label>`;
+    return `<h2>إدارة الروم</h2><div class="stack"><h3>الباب</h3><label class="check"><input type="checkbox" data-lock="1"${S.locked ? ' checked' : ''}> اقفل الروم فلا يدخله أحد جديد</label>${box('device', 'حساب واحد لكل جهاز، وما زاد يحتاج موافقتك')}${box('everyone', 'كل من يدخل يحتاج موافقتك')}<p class="hint">من تخرجه لا يعود من جهازه إلا بموافقتك. الروم يتسع لـ ${MAX} لاعبًا.</p>
+    <h3>الحضور</h3>${field('اسأل «هل أنت هنا؟» بعد خمول', `<select data-guard="idle">${options({ 3: '3 دقائق', 5: '5 دقائق', 10: '10 دقائق', 20: '20 دقيقة', 0: 'لا تسأل' }, String(g.idle))}</select>`)}${box('kick', 'أخرج من يبقى AFK خمس دقائق')}<p class="hint">لكتم لاعب أو إخراجه أو تسليمه الاستضافة، اضغط على صورته.</p></div>`;
+  },
+  person({ id }) {
+    const p = byId(id);
+    if (!p) return '<h2>غادر الروم</h2>';
+    const top = `<div class="who"><span class="face">${face(p)}</span><div><h2>${esc(p.name)}</h2><p>${p.host ? 'المضيف، ' : ''}${p.score} نقطة، <bdi>#${p.tid}</bdi></p></div></div>`;
+    if (p.id === S.me.id) return top + dialogs.me(p);
+    const route = Voice.route(p.id);
+    const vol = slider('صوته عندك أنت', Voice.volume(p.id), 0, 100, 5, '%', `data-volume="${p.id}"`) + (route ? `<p class="hint">${route}</p>` : '');
+    const d = `data-id="${p.id}"`;
+    return top + vol + (S.me.host ? `<h3>للمضيف</h3><div class="grid">${btn('mute', null, p.silenced ? 'ألغِ الكتم' : 'اكتمه عن الكل', 'ghost', `${d} data-v="${p.silenced ? '' : 1}"`)}${btn('hand_over', null, 'سلّمه الاستضافة', 'ghost', d)}${btn('kick', null, 'أخرجه', 'no', d)}</div>` : '');
+  },
+  stop: () => `<h2>توقف اللعبة؟</h2><p>يرجع الكل إلى البداية وتُمسح النقاط.</p><div class="acts">${btn('lobby', null, 'أوقفها', 'no')}${btn('close', null, 'أكملوا', 'ghost')}</div>`,
+  leave: () => `<h2>تغادر الروم؟</h2><p>${S.me.host ? 'تنتقل الاستضافة إلى لاعب آخر.' : 'يصبح مقعدك فارغًا وتضيع نقاطك.'}</p><div class="acts">${btn('leave', null, 'غادر', 'no')}${btn('close', null, 'ابقَ', 'ghost')}</div>`
+};
+function openDialog(kind, args = {}) {
+  const d = $('#dlg');
+  if (Voice.testing) Voice.test(false);
+  d.dataset.kind = kind;
+  d.innerHTML = `<button type="button" class="closex" data-act="close" aria-label="أغلق">${icon('x')}</button>${dialogs[kind](args)}`;
+  d.classList.toggle('big-dlg', kind.startsWith('adm'));
+  if (!d.open) d.showModal();
+  d.scrollTo({ top: 0, behavior: 'instant' });
+  if (opened[kind]) opened[kind]();
+}
+$('#dlg').addEventListener('close', () => { if (Voice.testing) Voice.test(false); });
+$('#check').addEventListener('cancel', (e) => e.preventDefault());
+$('#dlg').addEventListener('click', (e) => { if (e.target === e.currentTarget) e.target.close(); });
+const close = () => $('#dlg').close();
+
+// ------------------------------------------------------------------ الأفعال
+
+async function toggleMic() {
+  if (Voice.on) { wantMic = false; Voice.stop(); say('mic', { on: false }); return bar(); }
+  try {
+    await Voice.unlock();
+    await Voice.start();
+    if (!S || !Voice.on) return Voice.stop();
+    wantMic = true;
+    say('mic', { on: true });
+    render();
+  } catch (e) { toast(e.message); }
+}
+const send = (type, f = () => ({})) => (d) => { say(type, f(d)); if ($('#dlg').open) close(); };
+const idv = (d) => ({ id: d.id, on: !!d.v });
+const acts = {
+  dlg: (d) => openDialog(d.kind, d),
+  person: (d) => openDialog('person', d),
+  close,
+  here: () => say('here'),
+  admit: (d) => say('admit', { id: d.id, accept: !!d.v }),
+  cancel_wait() { const { code } = waiting; waiting = null; say('cancel_wait'); home(code); },
+  tab(d) { tab = d.tab; if (tab === 'chat') unread = 0; tabs(); panel(); bar(); },
+  side() { document.body.classList.toggle('sideopen'); if (document.body.classList.contains('sideopen')) acts.tab({ tab: 'chat' }); },
+  mic: toggleMic,
+  unlock: () => Voice.unlock().then(nowLine),
+  start: () => say('start'),
+  skip: () => say('skip'),
+  lobby: send('lobby'),
+  edit() { editing = S.round.id; play(); },
+  who(d) { editing = ''; Sfx.play('pick'); say('answer', { round: S.round.id, id: d.id }); },
+  ready: () => say('ready', { on: !S.me.ready }),
+  vote(d) { Sfx.play('pick'); say('vote', { id: d.id }); },
+  mute: send('mute', idv),
+  kick: send('kick', idv),
+  hand_over: send('hand_over', idv),
+  leave() { say('leave'); store.del('seat'); quit(); },
+  async copy() {
+    const url = `${location.origin}/s/${S.code}`;
+    try { await navigator.clipboard.writeText(url); toast('نُسخ رابط الدعوة، أرسله لأصحابك.'); } catch { prompt('انسخ الرابط', url); }
+  },
+  look(d) {
+    setLook(+d.n);
+    if (store.get('style')) store.set('style', { ...store.get('style'), pic: null });
+    document.querySelectorAll('.look button').forEach((b) => b.setAttribute('aria-pressed', +b.dataset.n === myLook));
+  },
+  update() { if (Voice.on) store.set('micback', true, sessionStorage); location.reload(); },
+  resume() { const s = store.get('seat'); if (s) { session = s; enter('join', s); } },
+  hometab(d) { homeTab = d.t; home(); },
+  fresh() { history.replaceState(null, '', '/'); home(); }
+};
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-act]');
+  if (b && acts[b.dataset.act]) acts[b.dataset.act](b.dataset);
+});
+document.addEventListener('change', ({ target: e }) => {
+  const { guard, opt, cat, lock } = e.dataset;
+  if (guard) say('guard', { [guard]: guard === 'idle' ? +e.value : e.checked });
+  if (lock) say('lock', { on: e.checked });
+  if (opt) say('opts', { [opt]: e.type === 'checkbox' ? e.checked : +e.value });
+  if (cat) say('opts', { cats: [...document.querySelectorAll('[data-cat]:checked')].map((x) => x.dataset.cat) });
+});
+
+const forms = {
+  create(f) { store.set('name', f.name); enter('create', { ...f, ...myCard() }); },
+  join(f) { store.set('name', f.name); enter('join', { ...f, ...myCard() }); },
+  code(f) { history.replaceState(null, '', `/s/${encodeURIComponent(f.code.toUpperCase())}`); home(); },
+  answer(f) { editing = ''; say('answer', { round: S.round.id, text: f.text }); },
+  chat(f, form) { const text = $('#chattext').value.trim(); if (text) say('chat', { text }); form.reset(); }
+};
+document.addEventListener('submit', (e) => {
+  const kind = e.target.dataset.form;
+  if (!kind) return;
+  e.preventDefault();
+  forms[kind](Object.fromEntries(new FormData(e.target, e.submitter)), e.target);
+});
+
+Voice.onframe = (bytes) => { if (wsReady() && ws.bufferedAmount < 32_000) ws.send(bytes); };
+Voice.signal = (to, data) => { if (wsReady()) say('rtc', { to, data }); };
+Voice.relay = (to, on) => { if (wsReady()) say('relay', { to, on }); };
+Voice.onlevel = (t) => { selfTalking = t; if (t) active(true); };
+
+// ------------------------------------------------------------------ البداية
+
+/** يستدعيها extra.js بعد أن يكتمل تحميل كل الملفات. */
+function start() {
+  const saved = store.get('session', sessionStorage);
+  if (saved && location.pathname.toUpperCase() === `/S/${saved.code}`) {
+    session = saved;
+    connect(() => say('join', { ...saved, device: Prefs.device }));
+  } else home();
+}
