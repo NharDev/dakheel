@@ -190,6 +190,8 @@ const Voice = (() => {
   /** اتصال جديد بالخادم: نخبره من جديد بمن يحتاج صوتنا عبره. */
   api.rejoin = () => { for (const [id, s] of sends) if (s.relay) api.relay(id, true); };
   api.route = (id) => (gets.get(id)?.pc.connectionState === 'connected' ? 'صوته يصلك باتصال مباشر.' : performance.now() - (heard.get([...nums].find(([, x]) => x === id)?.[0]) || -1e9) < 60_000 ? 'صوته يصلك عبر الخادم لأن شبكة أحدكما تمنع الاتصال المباشر، وقد يتأخر.' : '');
+  /** ما وصل فعلًا من صوت شخص: الطاقة وعدد الحزم منذ بدأ الاتصال. */
+  api.received = async (id) => { const g = gets.get(id); if (!g) return null; for (const r of (await g.pc.getStats()).values()) if (r.type === 'inbound-rtp') return { energy: r.totalAudioEnergy, packets: r.packetsReceived }; return null; };
   api.stats = () => ({ engine: mic && mic.engine, out: [...sends].map(([id, s]) => [id, !!(s.sender && s.sender.track)]), sends: [...sends.values()].map((s) => [s.pc.connectionState, s.relay]), gets: [...gets.values()].map((g) => [g.pc.connectionState, g.audio.muted]) });
 
   // ---------------------------------------------------------------- المايك

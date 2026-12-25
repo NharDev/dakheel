@@ -33,7 +33,7 @@ const party = {
       const r = S.round;
       const sent = S.me.answer && editing !== r.id;
       const form = !S.me.in ? watch() : sent ? `<div class="sent"><p>${esc(S.me.answer)}</p>${btn('edit', 'pen', 'عدّل جوابك', 'link')}</div>`
-        : `<form data-form="answer" class="ansform"><input id="ans" name="text" required maxlength="80" autocomplete="off" placeholder="اكتب أضحك جواب عندك" aria-label="جوابك" value="${esc(S.me.answer)}"><button class="solid">أرسل</button></form>`;
+        : `<form data-form="answer" class="ansform"><input id="ans" data-keep name="text" required maxlength="80" autocomplete="off" placeholder="اكتب أضحك جواب عندك" aria-label="جوابك" value="${esc(S.me.answer)}"><button class="solid">أرسل</button></form>`;
       return `<section class="q">${head()}<h2>${esc(r.prompt)}</h2>${form}<p class="sub">${sent ? 'وصل جوابك. ننتظر الباقين.' : 'لن يظهر اسمك على جوابك وقت التصويت.'}</p></section>`;
     },
     vote: () => box(esc(S.round.prompt), `${S.me.in ? 'اضغط على أضحك جواب. ' : ''}${voted()}`) + quipCards(false),

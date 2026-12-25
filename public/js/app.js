@@ -76,13 +76,57 @@ function connect(then) {
   };
   ws.onclose = (e) => {
     const update = !!e && e.code === 4001; // السيرفر يتحدّث، والروم محفوظ عنده
+    if (update && (session || waiting)) return comeBack();
     if (waiting) { const { code } = waiting; waiting = null; home(code); return toast('انقطع الاتصال أثناء الانتظار، جرّب مرة ثانية.'); }
     if (!session) return;
     document.body.classList.add('offline');
-    if (update) document.body.classList.add('updating');
-    setTimeout(() => connect(() => say('join', { code: session.code, token: session.token, device: Prefs.device, keep: true, mic: wantMic })), update ? 500 + Math.random() * 700 : Math.min(8000, 700 * 2 ** retry++));
+    setTimeout(() => connect(() => say('join', { code: session.code, token: session.token, device: Prefs.device, keep: true, mic: wantMic })), Math.min(8000, 700 * 2 ** retry++));
   };
 }
+
+// ------------------------------------------------------------------ التحديث وسط اللعب
+
+/** السيرفر سلّم الروم لنسخة جديدة: ننتظرها، ثم نعيد فتح الصفحة إن تغيّرت الواجهة أو نتصل فقط إن لم تتغير. */
+async function comeBack() {
+  document.body.classList.add('offline', 'updating');
+  for (;;) {
+    const b = await fetch('/_boot', { cache: 'no-store', signal: AbortSignal.timeout?.(6000) }).then((r) => r.json()).catch(() => null);
+    if (b && b.build && !b.moving) { if (b.build !== CATALOG.BUILD && refresh(b.build)) return; break; }
+    await new Promise((r) => setTimeout(r, 600 + Math.random() * 500));
+  }
+  if (waiting) { const { code } = waiting; waiting = null; document.body.classList.remove('offline', 'updating'); enter('join', { code, name: store.get('name'), ...myCard() }); return; }
+  if (session) connect(() => say('join', { code: session.code, token: session.token, device: Prefs.device, keep: true, mic: wantMic }));
+}
+/** يعيد فتح الصفحة على النسخة الجديدة ويحفظ أين كان. مرة واحدة لكل نسخة، حتى لا تدور الصفحة إن بقي ملف قديم. */
+function refresh(build) {
+  if (store.get('tried', sessionStorage) === build) return false;
+  store.set('tried', build, sessionStorage);
+  const value = (id) => $(id)?.value || '';
+  store.set('resume', {
+    mic: wantMic || Voice.on, tab, side: document.body.classList.contains('sideopen'), memes: memesOpen, editing, autoSent, scene: played, round: S && S.round && S.round.id,
+    ans: value('#ans'), guess: value('#guess'), chat: value('#chattext'), scroll: $('#court').scrollTop, door: waiting && waiting.code
+  }, sessionStorage);
+  location.reload();
+  return true;
+}
+/** بعد إعادة الفتح: نفس التبويب والمسودات والمكان، والمايك يعود وحده. */
+let back = store.get('resume', sessionStorage);
+store.del('resume', sessionStorage);
+if (back) ({ tab, editing, autoSent } = back);
+function restore() {
+  if (!back) return;
+  const b = back;
+  back = null;
+  if (b.memes) acts.memes();
+  document.body.classList.toggle('sideopen', b.side);
+  $('#chattext').value = b.chat;
+  if (S.round && S.round.id === b.round) for (const k of ['ans', 'guess']) if (b[k] && $(`#${k}`)) $(`#${k}`).value = b[k];
+  $('#court').scrollTop = b.scroll;
+  toast('تحدّثت اللعبة، وكملنا من نفس المكان.');
+  if (b.mic) toggleMic().then(() => Voice.unlock()).then(nowLine).catch(() => {});
+}
+// المتصفح قد يوقف الصوت بعد إعادة الفتح حتى أول لمسة، فأي ضغطة تكفي
+document.addEventListener('pointerdown', () => { if (S && Voice.locked()) Voice.unlock().then(nowLine).catch(() => {}); }, true);
 /** نبضة من جهة المتصفح: إذا لم يرد السيرفر 15 ثانية فالاتصال ميت ولو بدا مفتوحًا، فنعيده. */
 setInterval(() => {
   if (!wsReady() || !(session || waiting)) return;
@@ -136,6 +180,7 @@ const on = {
     waiting = null;
     session = { code: d.code, token: d.token };
     document.body.classList.remove('offline', 'updating');
+    if (d.build !== CATALOG.BUILD && refresh(d.build)) return;
     $('#update').hidden = d.build === CATALOG.BUILD;
     store.set('session', session, sessionStorage);
     store.set('seat', session);
@@ -150,7 +195,7 @@ const on = {
     if (first) { $('#home').hidden = true; $('#home').innerHTML = ''; $('#room').hidden = false; }
     Voice.sync(s);
     render();
-    if (first && store.get('micback', sessionStorage)) { store.del('micback', sessionStorage); toggleMic(); }
+    if (first) restore();
   },
   history(h) { chats = h.chat; if (S) panel(); },
   chat(m) {
@@ -297,7 +342,8 @@ function top_() {
   <div class="tools">${btn('copy', 'plus', 'ادعُ أصحابك', 'ghost')}${S.me.role ? btn('dlg', S.me.role, `دورك: ${ROLES[S.me.role]}`, `rolechip r-${S.me.role}`, 'data-kind="role"') : ''}${ic('dlg', 'book', 'القوانين', 'data-kind="rules"')}${S.me.host ? ic('dlg', 'shield', 'إدارة الروم', 'data-kind="guard"') : ''}${Admin.key ? ic('admin', 'crown', 'لوحة الأدمن', '') : ''}${ic('dlg', 'gear', 'الإعدادات', 'data-kind="sound"')}${ic('dlg', 'leave', 'خروج', 'data-kind="leave"')}</div>`);
 }
 function nowLine() {
-  paint($('#now'), Voice.locked() ? `<div class="line"><p>صوت الروم متوقف في متصفحك.</p><div>${btn('unlock', null, 'شغّل الصوت', 'solid')}</div></div>` : '');
+  const wait = S.pause ? `<div class="line pause"><p>الوقت متوقف. ${S.pause.length ? `ننتظر رجوع ${S.pause.map(esc).join(' و')} بعد التحديث` : 'نكمل الآن'}</p>${S.me.host ? `<div>${btn('skip', null, 'أكملوا بدونهم', 'ghost', 'data-k="go"')}</div>` : ''}</div>` : '';
+  paint($('#now'), wait + (Voice.locked() ? `<div class="line"><p>صوت الروم متوقف في متصفحك.</p><div>${btn('unlock', null, 'شغّل الصوت', 'solid')}</div></div>` : ''));
 }
 function queue() {
   paint($('#queue'), S.waiting.length ? `<ul>${S.waiting.map((w) => `<li class="door"><div class="face">${Art.pfp(w.look)}</div><p><b>${esc(w.name)}</b> يحاول الدخول<span>${esc(w.why)}</span></p><div>${btn('admit', null, 'وافق', 'yes', `data-id="${w.id}" data-v="1"`)}${btn('admit', null, 'ارفض', 'no', `data-id="${w.id}"`)}</div></li>`).join('')}</ul>` : '');
@@ -335,7 +381,7 @@ const screens = {
     const list = S.players.filter((p) => p.in);
     const form = sent ? `<div class="sent"><p>${esc(S.me.answer)}</p>${btn('edit', 'pen', 'عدّل جوابك', 'link')}</div>`
       : r.type === 'who' ? `<div class="whos">${list.map((p) => `<button type="button" data-act="who" data-id="${p.id}"><span class="face">${face(p)}</span><span>${esc(p.name)}</span></button>`).join('')}</div>`
-        : `<form data-form="answer" class="ansform"><input id="ans" name="text" required maxlength="80" autocomplete="off" ${r.type === 'num' ? 'inputmode="decimal" placeholder="اكتب رقمًا"' : 'placeholder="اكتب جوابك"'} aria-label="جوابك" value="${esc(S.me.answer)}"><button class="solid">أرسل</button></form>`;
+        : `<form data-form="answer" class="ansform"><input id="ans" data-keep name="text" required maxlength="80" autocomplete="off" ${r.type === 'num' ? 'inputmode="decimal" placeholder="اكتب رقمًا"' : 'placeholder="اكتب جوابك"'} aria-label="جوابك" value="${esc(S.me.answer)}"><button class="solid">أرسل</button></form>`;
     return `<section class="q">${head()}<h2>${esc(S.me.question)}</h2>${form}<p class="sub">${sent ? 'وصل جوابك. ننتظر الباقين.' : 'قد تكون أنت الدخيل. لا تقل سؤالك لأحد.'}</p></section>`;
   },
   talk() {
@@ -470,7 +516,7 @@ function bar() {
 let lastTick = 0;
 function live() {
   if (!S) return;
-  const t = Date.now() + skew;
+  const t = S.pause ? S.now : Date.now() + skew;
   document.querySelectorAll('[data-end]').forEach((e) => {
     const left = +e.dataset.end - t;
     const text = mmss(left);
@@ -587,7 +633,7 @@ const acts = {
     const url = `${location.origin}/s/${S.code}`;
     try { await navigator.clipboard.writeText(url); toast('نُسخ رابط الدعوة، أرسله لأصحابك.'); } catch { prompt('انسخ الرابط', url); }
   },
-  update() { if (Voice.on) store.set('micback', true, sessionStorage); location.reload(); },
+  update() { store.del('tried', sessionStorage); refresh('manual'); },
   resume() { const s = store.get('seat'); if (s) { session = s; enter('join', s); } },
   hometab(d) { homeTab = d.t; home(); },
   fresh() { history.replaceState(null, '', '/'); home(); }
@@ -627,8 +673,10 @@ Voice.onlevel = (t) => { selfTalking = t; if (t) active(true); };
 
 /** يستدعيها extra.js بعد أن يكتمل تحميل كل الملفات. */
 function start() {
+  if (back && back.door) { const { door } = back; back = null; document.body.dataset.phase = 'home'; return enter('join', { code: door, name: store.get('name'), ...myCard() }); }
   const saved = store.get('session', sessionStorage);
   if (saved && location.pathname.toUpperCase() === `/S/${saved.code}`) {
+    if (back) { $('#home').hidden = false; $('#home').innerHTML = '<div class="intro"><h1>تحدّثت اللعبة</h1><p>نرجّعك إلى نفس المكان.</p></div>'; }
     session = saved;
     connect(() => say('join', { ...saved, device: Prefs.device }));
   } else home();

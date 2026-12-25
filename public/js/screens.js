@@ -88,7 +88,7 @@ const cinema = {
     return [`<b>${word}</b><p class="ln">${win === 'mafia' ? 'سيطرت المافيا على المدينة' : 'انكشفت المافيا كلها'}</p>${lineup(team.map((c) => who(c.id, c.name)), S.me.id)}${meme(win)}`, `role r-${win === 'mafia' ? 'mafia' : 'citizen'}`, 5600, mine && !team.includes(mine) ? 'womp' : 'win'];
   }
 };
-let played = '';
+let played = (back && back.scene) || ''; // لا يُعاد المشهد بعد تحديث الصفحة
 /** يعرض مشهد المرحلة مرة واحدة، ومن فتح صفحته من جديد يراه إن كان الوقت باقيًا. */
 function stage() {
   const r = S.round;

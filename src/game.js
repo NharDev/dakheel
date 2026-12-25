@@ -452,6 +452,7 @@ const hostActs = {
   },
   /** المضيف يتخطى ما بقي من وقت المرحلة. */
   skip(room) {
+    if (room.pause) { thaw(room); return OK; }
     if (!room.round || idle(room)) return null;
     // المضيف لاعب أيضًا: لا يُنهي ليلًا أو تصويتًا يناسبه
     if (room.mode === 'mafia' && ['night', 'vote', 'last'].includes(room.phase)) return err('هذه المرحلة تنتهي وحدها.');
@@ -614,7 +615,27 @@ const playerActs = {
   }
 };
 
+/**
+ * تحديث الموقع وسط اللعب: يتوقف الوقت من لحظة التسليم حتى يرجع كل من كان موجودًا (أو 20 ثانية)،
+ * ثم يكمل من حيث وقف، فلا يضيع على أحد دور ولا تصويت وهو يعيد فتح صفحته.
+ */
+const RESUME_MS = 20_000;
+const FREE = ['chat', 'mic', 'here', 'react', 'style', 'skip']; // ما يُسمح به أثناء الانتظار
+function freeze(room, at) {
+  const ids = room.players.filter((p) => p.connected).map((p) => p.id);
+  if (idle(room) || !room.round || !ids.length) { room.pause = null; return; }
+  room.pause = { at: room.pause ? room.pause.at : at, until: now() + RESUME_MS, ids };
+}
+const missing = (room) => room.players.filter((p) => room.pause.ids.includes(p.id) && !p.connected);
+function thaw(room) {
+  const gap = now() - room.pause.at;
+  room.pause = null;
+  if (room.endsAt) room.endsAt += gap;
+  if (room.round.at) room.round.at += gap; // بداية ليل المافيا
+}
+
 function act(room, p, type, d) {
+  if (room.pause && !FREE.includes(type)) return null;
   room.activeAt = now();
   p.seenAt = now();
   if (has(playerActs, type)) return playerActs[type](room, p, d);
@@ -669,6 +690,12 @@ function leave(room, p) { log(room, `غادر ${p.name}`); removePlayer(room, p)
 /** نبضة كل ثانية. ترجع true إذا تغيرت الحالة. */
 function tick(room) {
   const t = now();
+  if (room.pause) {
+    if (room.round && !idle(room) && missing(room).length && t < room.pause.until) return false;
+    if (room.round) thaw(room); else room.pause = null;
+    patrol(room, t);
+    return true;
+  }
   let changed = patrol(room, t);
   if (room.endsAt && room.endsAt <= t && room.players.some((p) => p.connected)) {
     if (room.phase === 'result') nextStep(room); else settle(room, true);
@@ -690,7 +717,7 @@ function view(room, me) {
   const mine = !!r && r.ids.includes(me.id);
   const done = (p) => !!r && ((phase === 'write' && r.answers.has(p.id)) || (phase === 'talk' && r.ready.has(p.id)) || (phase === 'vote' && r.votes.has(p.id)));
   return {
-    now: now(), code: room.code, mode: room.mode, phase, endsAt: room.endsAt, no: room.no, opts: room.opts, locked: room.locked, turn: speaker(room),
+    now: room.pause ? room.pause.at : now(), pause: room.pause ? missing(room).map((p) => p.name) : null, code: room.code, mode: room.mode, phase, endsAt: room.endsAt, no: room.no, opts: room.opts, locked: room.locked, turn: speaker(room),
     turnsLeft: phase === 'turns' && room.turn ? room.turn.list.length - room.turn.i - 1 : 0,
     players: room.players.map((p) => ({
       id: p.id, tid: p.tid, num: p.num, name: p.name, host: p.host, look: p.look, color: p.color, frame: p.frame, title: p.title, pic: picUrl(room, p),
@@ -740,4 +767,4 @@ function sweep() {
   for (const room of rooms.values()) if (!room.players.some((p) => p.connected) && t - room.activeAt > 30 * 60_000) rooms.delete(room.code);
 }
 
-module.exports = { rooms, PHASES, MODES, OPTS, FLAGS, ROLES: makeMafia.ROLES, mafiaCount: makeMafia.mafiaCount, CATS, MAX, createRoom, joinRoom, cancelWait, act, disconnect, leave, tick, view, history, hears, adopt, sweep, adminList, adminDo };
+module.exports = { rooms, PHASES, MODES, OPTS, FLAGS, ROLES: makeMafia.ROLES, mafiaCount: makeMafia.mafiaCount, CATS, MAX, createRoom, joinRoom, cancelWait, act, disconnect, leave, tick, view, history, hears, adopt, freeze, sweep, adminList, adminDo };

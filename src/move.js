@@ -19,14 +19,18 @@ const sign = (at, body) => crypto.createHmac('sha256', KEY).update(`${at}.`).upd
 const same = (a, b) => a.length === b.length && crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
-const api = { BOOT, moving: false, until: 0 };
-const pack = () => zlib.gzipSync(v8.serialize([...game.rooms.values()].map((r) => ({ ...r, out: [], waiting: [] }))), { level: 1 });
+const api = { BOOT, moving: false, until: 0, peer: 0 };
+const pack = () => zlib.gzipSync(v8.serialize({ at: Date.now(), rooms: [...game.rooms.values()].map((r) => ({ ...r, out: [], waiting: [] })) }), { level: 1 });
 /** يعود كل واحد إلى مقعده حين يتصل متصفحه من جديد، وتبدأ مهلة غيابه من الآن. */
 function unpack(buf) {
   const now = Date.now();
-  for (const room of v8.deserialize(zlib.gunzipSync(buf))) {
+  const d = v8.deserialize(zlib.gunzipSync(buf));
+  // نسخة أقدم كانت ترسل القائمة وحدها
+  const { at, rooms } = Array.isArray(d) ? { at: now, rooms: d } : d;
+  for (const room of rooms) {
     if (game.rooms.has(room.code)) continue;
     game.adopt(room);
+    game.freeze(room, at);
     for (const p of room.players) { if (p.connected) Object.assign(p, { goneAt: now, hold: now + 8000 }); p.connected = false; }
     game.rooms.set(room.code, room);
   }
@@ -34,11 +38,14 @@ function unpack(buf) {
 
 const boot = () => fetch(`${URL_}/_boot`, { signal: AbortSignal.timeout(5000) }).then((r) => r.json()).catch(() => ({}));
 /** هل ننتظر غرف من نسخة سابقة ما زالت تعمل؟ */
-api.expecting = () => Date.now() < api.until;
+/** back: لاعب معه مقعد، فننتظر رومه حتى لو فُتح بعد أن بدأت هذه النسخة. */
+api.expecting = (back) => Date.now() < (back ? Math.max(api.until, api.peer) : api.until);
 api.listen = async () => {
   if (!KEY || !URL_) return;
   const b = await boot();
-  if (b.boot && b.boot !== BOOT && b.courts) api.until = Date.now() + 4 * 60_000;
+  if (!b.boot || b.boot === BOOT) return;
+  api.peer = Date.now() + 4 * 60_000;
+  if (b.courts) api.until = api.peer;
 };
 
 /** يسلّم الغرف إن كان الرابط العام يصل إلى نسخة أخرى. close يغلق الاتصالات ليعود أصحابها إلى النسخة الجديدة. */
@@ -69,7 +76,7 @@ api.receive = (req, res, done) => {
     const body = Buffer.concat(parts);
     if (!same(String(sig), sign(at, body))) return say(403);
     try { unpack(body); } catch (e) { console.error('handoff', e); return say(500); }
-    api.until = 0;
+    api.until = api.peer = 0;
     say(200);
     done();
   });

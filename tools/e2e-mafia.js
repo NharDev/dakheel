@@ -26,17 +26,21 @@ open(out, async ({ page, ok, wait, errors }) => {
   const link = extra ? 'Voice.stats().sends.length===6&&Voice.stats().sends.every(x=>x[1])' : 'Voice.stats().gets.length===6&&Voice.stats().gets.every(x=>x[0]==="connected")';
   for (const p of P) ok(`${p.name}: الصوت موصول بالكل`, await p.until(link, 25000));
   const ids = await Promise.all(P.map((p) => p.ev('return S.me.id')));
-  /** الممنوع: لا يُلتقط أبدًا طوال القياس. والمسموح: يجب أن يُلتقط خلال 15 ثانية، لأن صفير المايك الوهمي متقطع. */
+  /**
+   * الممنوع: لا يصل منه شيء طوال القياس. والمسموح: يجب أن يصل.
+   * نقيس الطاقة التي وصلت فعلًا عبر WebRTC، لأن مؤشر «يتكلم» يفوته صفير المايك الوهمي القصير أحيانًا. عبر الخادم نعتمد المؤشر.
+   */
+  const energy = () => Promise.all(P.map((p) => p.ev('return Object.fromEntries(await Promise.all(S.players.filter(x=>x.id!==S.me.id).map(async x=>[x.id,((await Voice.received(x.id))||{energy:0}).energy])))')));
   const heard = async (label, want) => {
     await wait(1200); await Promise.all(P.map((p) => p.ev('H={}')));
+    const from = await energy();
     const t = Date.now(); let leak = []; let miss = [];
     do {
       await wait(500);
-      const got = await Promise.all(P.map((p) => p.ev('return Object.keys(H)')));
+      const [got, now] = await Promise.all([Promise.all(P.map((p) => p.ev('return Object.keys(H)'))), energy()]);
       leak = []; miss = [];
-      P.forEach((l, i) => P.forEach((s, j) => { if (i === j) return; const h = got[i].includes(ids[j]); if (h && !want(j, i)) leak.push(`${s.name}>${l.name}`); if (!h && want(j, i)) miss.push(`${s.name}>${l.name}`); }));
+      P.forEach((l, i) => P.forEach((s, j) => { if (i === j) return; const id = ids[j]; const h = got[i].includes(id) || now[i][id] - from[i][id] > 0.01; if (h && !want(j, i)) leak.push(`${s.name}>${l.name}`); if (!h && want(j, i)) miss.push(`${s.name}>${l.name}`); }));
     } while (!leak.length && (Date.now() - t < 3500 || (miss.length && Date.now() - t < 15000)));
-    if (miss.length) for (const m of miss) { const [s, l] = m.split('>').map((n) => P.find((p) => p.name === n)); console.log('     تشخيص', m, 'مسموح:', await s.ev(`return S.me.to.includes('${ids[P.indexOf(l)]}')`), 'يرسل:', await s.ev(`return (Voice.stats().out.find(x=>x[0]==='${ids[P.indexOf(l)]}')||[])[1]`), 'يستقبل:', JSON.stringify(await l.ev('return Voice.stats().gets'))); }
     ok(label, !leak.length && !miss.length, `${leak.length ? `تسرّب: ${leak.join(' ')}` : ''} ${miss.length ? `لم يصل: ${miss.join(' ')}` : `${((Date.now() - t) / 1000).toFixed(1)}ث`}`);
   };
   await heard('البداية: الكل يسمع الكل', () => true);

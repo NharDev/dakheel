@@ -21,8 +21,10 @@ const TYPES = {
 const ADMIN = process.env.ADMIN_HASH || '184067b84cb584a7a445f5bc145e37c7718d7cfa8a7f9434a1f50176309bbbe2';
 const isAdmin = (key) => crypto.timingSafeEqual(crypto.createHash('sha256').update(String(key || '')).digest(), Buffer.from(ADMIN, 'hex'));
 /** يتغير مع كل تحديث للواجهة، فيعرف المتصفح القديم أن هناك نسخة أحدث. */
-const BUILD = ['js/app.js', 'js/screens.js', 'js/party.js', 'js/pfps.js', 'js/art.js', 'js/extra.js', 'js/voice.js', 'js/settings.js', 'css/style.css', 'css/game.css', 'index.html'].reduce((h, f) => h.update(fs.readFileSync(path.join(PUBLIC, f))), crypto.createHash('md5')).digest('hex').slice(0, 10);
-const CATALOG = `window.CATALOG=${JSON.stringify({ BUILD, PHASES: game.PHASES, MODES: game.MODES, OPTS: game.OPTS, FLAGS: game.FLAGS, ROLES: game.ROLES, CATS: game.CATS, MAX: game.MAX })};`;
+const FACTS = { PHASES: game.PHASES, MODES: game.MODES, OPTS: game.OPTS, FLAGS: game.FLAGS, ROLES: game.ROLES, CATS: game.CATS, MAX: game.MAX };
+const BUILD = ['js', 'css'].flatMap((d) => fs.readdirSync(path.join(PUBLIC, d)).sort().map((f) => `${d}/${f}`)).concat('index.html')
+  .reduce((h, f) => h.update(fs.readFileSync(path.join(PUBLIC, f))), crypto.createHash('md5').update(JSON.stringify(FACTS))).digest('hex').slice(0, 10);
+const CATALOG = `window.CATALOG=${JSON.stringify({ BUILD, ...FACTS })};`;
 
 function send(res, status, type, body, extra) {
   res.writeHead(status, { 'Content-Type': type, 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'same-origin', 'Cache-Control': 'no-cache', ...extra });
@@ -39,7 +41,7 @@ const server = http.createServer((req, res) => {
   let url;
   try { url = decodeURIComponent(req.url.split('?')[0]); } catch { return send(res, 400, TYPES['.txt'], 'Bad Request'); }
   if (url === '/healthz') return send(res, 200, TYPES['.json'], JSON.stringify({ ok: true, courts: game.rooms.size, now: Date.now() }));
-  if (url === '/_boot') return send(res, 200, TYPES['.json'], JSON.stringify({ boot: move.BOOT, courts: game.rooms.size, build: BUILD }), { 'Cache-Control': 'no-store' });
+  if (url === '/_boot') return send(res, 200, TYPES['.json'], JSON.stringify({ boot: move.BOOT, courts: game.rooms.size, build: BUILD, moving: move.moving }), { 'Cache-Control': 'no-store', ...(move.moving ? { Connection: 'close' } : {}) });
   const pic = /^\/p\/([A-Z0-9]{5})\/([a-f0-9]{10})\/([a-f0-9]{8})$/.exec(url);
   if (pic) {
     const p = (game.rooms.get(pic[1]) || { players: [] }).players.find((x) => x.id === pic[2]);
@@ -191,7 +193,7 @@ function onMessage(ws, raw) {
   if (msg.type === 'beat') return tell(ws, 'beat', {});
   if (msg.type === 'cancel_wait') return leaveDoor(ws);
   if (/^admin(_list|_do)?$/.test(msg.type)) return onAdmin(ws, msg.type, d);
-  if (msg.type === 'join' && d.code && move.expecting() && !game.rooms.has(String(d.code).toUpperCase())) {
+  if (msg.type === 'join' && d.code && move.expecting(!!d.token) && !game.rooms.has(String(d.code).toUpperCase())) {
     parked.add({ ws, raw });
     return tell(ws, 'note', { text: 'الموقع يتحدّث الآن، تدخل الروم خلال لحظات.' });
   }
@@ -226,6 +228,7 @@ function onMessage(ws, raw) {
 const wss = new WebSocketServer({ server, maxPayload: 700 * 1024 });
 wss.on('connection', (ws) => {
   if (wss.clients.size > 1500) return ws.close(1013);
+  if (move.moving) return ws.close(4001); // سلّمنا الغرف، والمتصفح يعيد المحاولة حتى يصل النسخة الجديدة
   ws.pongAt = ws.pingAt = Date.now();
   ws.waiting = null;
   ws.admin = false;
