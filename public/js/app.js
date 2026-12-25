@@ -1,4 +1,4 @@
-/* global CATALOG, Art, PFPS, Voice, Sfx, Prefs, Admin, mafiaScreens, stage */
+/* global CATALOG, Art, PFPS, Voice, Sfx, Prefs, Admin, mafiaScreens, stage, joke, flyMeme, MEMES */
 const { PHASES, MODES, OPTS, ROLES, CATS, MAX } = CATALOG;
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -154,6 +154,7 @@ const on = {
     if (!m.sys && (tab !== 'chat' || !$('#side').getClientRects().length)) unread++;
     if (S) { panel(); tabs(); bar(); }
   },
+  react: (d) => flyMeme(d),
   rtc: (d) => Voice.onsignal(d),
   peer_reset: (d) => { Voice.reset(d.id); if (S) Voice.sync(S); },
   note: (d) => toast(d.text),
@@ -190,23 +191,48 @@ const splash = {
   result() {
     const r = S.round;
     if (!r || r.void || !r.odd) return;
-    show(`<p>الدخيل هو</p><span class="halo">${face(who(r.odd, r.oddName))}</span><b>${esc(r.oddName)}</b><p>${r.caught ? 'وانكشف' : 'ونجا منكم'}</p>`, 'reveal', 3200);
+    show(`<p>الدخيل هو</p><span class="halo">${face(who(r.odd, r.oddName))}</span><b>${esc(r.oddName)}</b><p>${r.caught ? 'وانكشف' : 'ونجا منكم'}</p><p class="meme">${joke(r.caught ? 'caught' : 'escaped')}</p>`, 'reveal', 3800);
+    Sfx.play('boom');
+    setTimeout(() => Sfx.play(r.caught === (r.odd === S?.me.id) ? 'womp' : 'win'), 1300);
   }
 };
 
 // ------------------------------------------------------------------ الصفحة الأولى
 
 let homeTab = 'create';
+let memesOpen = false;
 let homeMode = MODES[store.get('mode')] ? store.get('mode') : 'odd';
 const homeFace = () => { const s = store.get('style') || {}; return face({ look: myLook, pic: s.pic, frame: s.frame }); };
 const MODE_TEXT = { odd: 'سؤال للكل، وسؤال مختلف لواحد', mafia: 'مافيا وطبيب وقناص ومواطنون' };
 /** بطاقتا اختيار اللعبة، في الصفحة الأولى وفي الروم للمضيف. */
 const modeCards = (sel, act) => `<div class="modes">${Object.entries(MODES).map(([k, m]) => `<button type="button" class="mode m-${k}" data-act="${act}" data-m="${k}" data-k="m${k}" aria-pressed="${k === sel}">${icon(k === 'odd' ? 'people' : 'mafia')}<span><b>${m.name}</b><small>${MODE_TEXT[k]}</small><small>من ${m.min} إلى ${MAX} لاعبًا</small></span></button>`).join('')}</div>`;
-/** جدار الصور خلف الصفحة الأولى. */
+/**
+ * جدار الصور خلف الصفحة الأولى، يتحرك بلا نهاية: كل صف نسختان متطابقتان،
+ * فحين تخرج الأولى تكون الثانية في مكانها تمامًا ولا يظهر أي قطع.
+ */
+let wallSize = '';
 function wall() {
   const el = $('#wall');
-  if (!el.childElementCount) el.innerHTML = PFPS.map((_, i) => i).sort(() => Math.random() - 0.5).slice(0, 60).map((i) => `<img src="/pfp/${i}.webp" alt="" loading="lazy">`).join('');
+  const w = innerWidth / (Prefs.ui.zoom / 100);
+  const h = innerHeight / (Prefs.ui.zoom / 100);
+  const tile = w < 620 ? 96 : 150;
+  const step = tile + 14;
+  // الجدار مائل، فيحتاج أكثر من عرض الشاشة وارتفاعها ليغطي زواياها
+  const per = Math.ceil((w * 1.12 + h * 0.2) / step) + 1;
+  const rows = Math.ceil((h * 1.1 + w * 0.16) / step) + 1;
+  if (wallSize === `${per}x${rows}`) return;
+  wallSize = `${per}x${rows}`;
+  const bag = [];
+  const next = () => { if (!bag.length) bag.push(...PFPS.map((_, k) => k).sort(() => Math.random() - 0.5)); return bag.pop(); };
+  el.style.setProperty('--tile', `${tile}px`);
+  el.innerHTML = Array.from({ length: rows }, (_, r) => {
+    const half = Array.from({ length: per }, () => `<img src="/pfp/${next()}.webp" alt="" draggable="false">`).join('');
+    return `<div style="--t:${per * (5 + (r * 7) % 4)}s;--at:-${(r * 13) % 40}s"${r % 2 ? ' class="back"' : ''}>${half}${half}</div>`;
+  }).join('');
 }
+addEventListener('resize', () => { if (!$('#home').hidden) wall(); });
+const TAGS = ['لعبتان بالصوت مع أصحابك. افتح روم، أرسل الرابط، والعبوا.', 'الساكت من أول الجولة؟ مشبوه.', 'صاحبك اللي بيقول «والله مو أنا» هو.', 'هون الصداقات بتنتهي بتصويت.', 'لا تثق بحدا صورته حمامة.'];
+setInterval(() => { const t = $('#tag'); if (t) { t.dataset.n = (+t.dataset.n + 1) % TAGS.length; t.textContent = TAGS[t.dataset.n]; t.style.animation = 'none'; void t.offsetWidth; t.style.animation = ''; } }, 5000);
 function home(code = (/^\/s\/([A-Za-z0-9]+)/.exec(location.pathname) || [])[1]) {
   $('#room').hidden = true;
   const el = $('#home');
@@ -222,7 +248,7 @@ function home(code = (/^\/s\/([A-Za-z0-9]+)/.exec(location.pathname) || [])[1]) 
   const me = `<div class="ident"><button type="button" class="myface" data-act="pics" data-for="home" aria-label="غيّر صورتك"><span id="myface">${homeFace()}</span><i>${icon('pen')}</i></button><label>اسمك<input name="name" required maxlength="20" autocomplete="nickname" value="${esc(store.get('name') || '')}"></label></div>`;
   const back = seat && (!code || seat.code === code) ? `<button type="button" class="ghost wide" data-act="resume">ارجع إلى مقعدك في الروم <bdi>${esc(seat.code)}</bdi></button>` : '';
   const form = code ? 'join' : homeTab;
-  el.innerHTML = `<div class="intro"><h1>مين الدخيل؟</h1><p>${code ? `أصحابك في الروم <bdi>${esc(code.toUpperCase())}</bdi>. اكتب اسمك وادخل.` : 'لعبتان بالصوت مع أصحابك. افتح روم، أرسل الرابط، والعبوا.'}</p></div>
+  el.innerHTML = `<div class="intro"><h1>مين الدخيل؟</h1><p${code ? '' : ' id="tag" data-n="0"'}>${code ? `أصحابك في الروم <bdi>${esc(code.toUpperCase())}</bdi>. اكتب اسمك وادخل.` : TAGS[0]}</p></div>
   <div class="desk">${code ? '' : `<div class="switch">${[['create', 'افتح روم'], ['code', 'عندي رمز']].map(([k, l]) => `<button type="button" data-act="hometab" data-t="${k}" aria-pressed="${k === homeTab}">${l}</button>`).join('')}</div>`}
   ${form === 'join' ? `<form data-form="join"><input type="hidden" name="code" value="${esc(code)}">${me}<button class="solid wide">ادخل الروم</button></form>`
     : form === 'code' ? '<form data-form="code"><input name="code" required maxlength="5" minlength="5" autocapitalize="characters" autocomplete="off" dir="ltr" class="code" aria-label="رمز الروم" placeholder="ABCDE"><button class="solid wide">التالي</button></form>'
@@ -422,7 +448,9 @@ function bar() {
   const label = { write: 'أنهِ الكتابة', turns: 'تخطَّ الدور', talk: 'ابدأ التصويت', roles: 'ابدأ الليل', morning: 'ابدأ النقاش', out: 'أكمل', ...(maf ? {} : { vote: 'أنهِ التصويت' }) }[S.phase];
   const skip = h && label ? btn('skip', 'next', label) : '';
   const stop = h && !['lobby', 'end'].includes(S.phase) ? btn('dlg', 'x', 'أوقف اللعبة', '', 'data-kind="stop"') : '';
-  paint($('#bar'), `${voiceLine()}<div class="dock">${mic}${ready}${pass}${btn('side', 'chat', unread ? `المحادثة (${unread})` : 'المحادثة', 'sider')}</div>${go || skip || stop ? `<div class="dock">${go}${skip}${stop}</div>` : ''}`);
+  const memes = S.me.chat ? btn('memes', 'meme', 'ميمز', memesOpen ? 'active' : '') : '';
+  const strip = memes && memesOpen ? `<div class="memes">${MEMES.map((n) => `<button type="button" data-act="react" data-n="${n}" data-k="mm${n}" aria-label="أرسل ميم"><img src="/pfp/${n}.webp" alt=""></button>`).join('')}</div>` : '';
+  paint($('#bar'), `${strip}${voiceLine()}<div class="dock">${mic}${ready}${pass}${memes}${btn('side', 'chat', unread ? `المحادثة (${unread})` : 'المحادثة', 'sider')}</div>${go || skip || stop ? `<div class="dock">${go}${skip}${stop}</div>` : ''}`);
 }
 
 /** ما يتغير بين رسائل السيرفر: العدّادات وهالة المتكلم وإرسال المسودة قبل انتهاء الوقت. */
@@ -529,6 +557,8 @@ const acts = {
   mode: (d) => say('mode', { mode: d.m }),
   homemode(d) { homeMode = d.m; store.set('mode', homeMode); document.querySelectorAll('.mode').forEach((b) => b.setAttribute('aria-pressed', b.dataset.m === homeMode)); },
   pass: () => say('pass'),
+  memes() { memesOpen = !memesOpen; bar(); },
+  react: (d) => say('react', { n: +d.n }),
   pick(d) { Sfx.play('pick'); say('pick', { id: d.id }); },
   skip: () => say('skip'),
   lobby: send('lobby'),

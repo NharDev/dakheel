@@ -127,6 +127,11 @@ test('الكلام: ليلًا المافيا وحدها، والأموات مع
   g.act(t.room, t.ps[0], 'chat', { text: 'نقتل الرابع' });
   const m = t.room.out.find((o) => o.type === 'chat');
   assert.deepEqual(t.ps.map((p) => m.only(p)), [true, true, false, false, false, false, false]);
+  t.room.out = [];
+  g.act(t.room, t.ps[4], 'react', { n: 1 });
+  assert.equal(t.room.out.length, 0); // المواطن لا يرسل شيئًا ليلًا
+  g.act(t.room, t.ps[0], 'react', { n: 1 });
+  assert.deepEqual(t.ps.map((p) => t.room.out[0].only(p)), [true, true, false, false, false, false, false]);
   pick(t, 0, 4); pick(t, 1, 4); expire(t.room);
   assert.ok(!h(4, 0) && h(0, 0) === false); // الصباح إعلان، والميت لا يسمعه حي
   assert.ok(g.history(t.room, t.ps[4]).chat.some((x) => x.ch === 'mafia'));

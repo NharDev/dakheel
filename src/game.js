@@ -532,6 +532,14 @@ const playerActs = {
     here(p);
     return OK;
   },
+  /** رد بصورة يظهر فوق وجهه، ولمن يحق له أن يقرأ رسالته الآن فقط. */
+  react(room, p, d) {
+    const ch = chatChannel(room, p);
+    if (!ch || p.silenced || !Number.isInteger(d.n) || d.n < 0 || d.n > 999 || now() - (p.reactAt || 0) < 900) return null;
+    p.reactAt = now();
+    emit(room, 'react', { id: p.id, n: d.n }, (x) => canRead(room, x, ch));
+    return null;
+  },
   mic(room, p, d) {
     if (p.mic === (d.on === true)) return null;
     p.mic = d.on === true;

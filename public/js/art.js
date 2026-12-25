@@ -31,6 +31,7 @@ const Art = (() => {
     citizen: '<path d="M3 20h18M5 20V10l5-4 5 4v10M15 12h4v8M9 20v-4h2v4M10 11v.1"/>',
     doctor: '<rect x="3" y="7" width="18" height="13" rx="2"/><path d="M9 7V4h6v3M12 10.500v6M9 13.500h6"/>',
     sniper: '<circle cx="12" cy="12" r="7"/><path d="M12 2v6M12 16v6M2 12h6M16 12h6"/>',
+    meme: '<rect x="3" y="4" width="18" height="16" rx="4"/><path d="M7.500 9.500l2.500 1-2.500 1M16.500 9.500l-2.500 1 2.500 1M8 14.500c2.500 2.500 5.500 2.500 8 0"/>',
     book: '<path d="M4 5c3-1 6-1 8 1 2-2 5-2 8-1v13c-3-1-6-1-8 1-2-2-5-2-8-1zM12 6v13"/>',
     mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v3"/>',
     micoff: '<path d="M9 9v2a3 3 0 004.500 2.600M15 11V6a3 3 0 00-5.700-1.300M5 11a7 7 0 0010.500 6M19 11a7 7 0 01-.7 3M12 18v3M4 3l16 18"/>',

@@ -1,4 +1,4 @@
-/* global CATALOG, Art, PFPS, Prefs, S, $, esc, btn, icon, face, nameTag, who, byId, PHASES, ROLES, screens, dialogs, opened, acts, show, seg, say, store, myLook, setLook, draft, stSet, openDialog, close, head, home, homeFace */
+/* global CATALOG, Art, PFPS, Prefs, Sfx, S, $, esc, btn, icon, face, nameTag, who, byId, PHASES, ROLES, screens, dialogs, opened, acts, show, seg, say, store, myLook, setLook, draft, stSet, openDialog, close, head, home, homeFace */
 /** عرض الأدوار، وشاشات المافيا، ومختار الصور. */
 
 // ------------------------------------------------------------------ الأدوار
@@ -22,6 +22,40 @@ function lineup(list, meId) {
   return `<div class="lineup">${row.map((p, i) => `<span class="halo" style="--d:${Math.round(Math.abs(i - mid))}">${face(p)}</span>`).join('')}</div>`;
 }
 
+// ------------------------------------------------------------------ الميمز
+
+/** الصور التي تُرسل كردود (أرقامها في /pfp). */
+const MEMES = [0, 6, 13, 16, 21, 37, 39, 50, 58, 66, 71, 85];
+const JOKES = {
+  dead: ['راح وما سلّم على حدا', 'ضغط alt+F4 بالغلط', 'كان عنده دوام بكرا', 'نام وما صحي، حرفيًا', 'آخر كلامه: مو أنا', 'تم حذف اللاعب بنجاح'],
+  safe: ['المافيا أخذت إجازة', 'الكل صحي، حتى اللي ما بدنا ياه', 'ولا خدش', 'ليلة هادئة بشكل مشبوه'],
+  wrong: ['مبروك، طردتوا بريء', 'المافيا عم تضحك هلأ', 'أحسنتوا يا عباقرة', 'كان بيقول الصدق طول الوقت'],
+  right: ['الذكاء الجماعي اشتغل أخيرًا', 'كان باين من صورته', 'انكشف وهو عم يضحك', 'قال «والله مو أنا» وكان هو'],
+  skip: ['ديمقراطية بلا نتيجة', 'خفتوا تغلطوا؟', 'اجتماع كان ممكن يكون رسالة'],
+  caught: ['جاوب بثقة، بس على سؤال ثاني', 'كان باين من أول كلمة', 'تمثيل: صفر من عشرة'],
+  escaped: ['أوسكار أفضل ممثل', 'خدعكم كلكم وهو قاعد', 'ولا واحد شك فيه، برافو عليكم'],
+  mafia: ['المدينة صارت ملكهم', 'كانوا معكم طول الوقت'],
+  town: ['العدالة أخذت مجراها', 'المافيا بدها تعيد حساباتها']
+};
+/** نكتة واحدة للكل في نفس اللحظة: يختارها رقم الجولة لا الحظ. */
+function joke(k) {
+  const seed = [...`${S.round.id}${S.round.day || ''}${k}`].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7);
+  return JOKES[k][seed % JOKES[k].length];
+}
+const meme = (k) => `<p class="meme">${joke(k)}</p>`;
+/** رد يطير من وجه صاحبه. */
+function flyMeme({ id, n }) {
+  if (!S || !(n < PFPS.length)) return;
+  const at = [...document.querySelectorAll(`#court [data-id="${CSS.escape(id)}"]`)].map((e) => ($('.halo,.pic', e) || e).getBoundingClientRect()).find((r) => r.width && r.bottom > 0 && r.top < innerHeight);
+  const img = Object.assign(document.createElement('img'), { src: `/pfp/${n}.webp`, alt: '', className: 'fly' });
+  img.style.left = `${at ? at.left + at.width / 2 : innerWidth / 2}px`;
+  img.style.top = `${at ? Math.max(130, at.top + at.height / 2) : innerHeight * 0.6}px`;
+  img.style.setProperty('--r', `${Math.round(Math.random() * 40 - 20)}deg`);
+  document.documentElement.append(img); // خارج body لأن تكبير الواجهة يزيح المكان
+  setTimeout(() => img.remove(), 2400);
+  Sfx.play('pop');
+}
+
 const cinema = {
   roles() {
     const { role } = S.me;
@@ -37,21 +71,21 @@ const cinema = {
   night: () => [`<span class="moon"></span><b>الليلة ${S.round.day}</b><p>${S.me.role === 'mafia' && S.me.alive ? 'المدينة نامت. تكلموا بحرية.' : 'المدينة تنام.'}</p>`, 'nightfall', 2600],
   morning() {
     const { dead, saved } = S.round.news;
-    if (!dead.length) return [`<span class="sun"></span><b>لم يمت أحد</b><p>${saved ? 'الطبيب أنقذ الضحية.' : 'مرّت الليلة بسلام.'}</p>`, 'dawn', 3800];
-    return [`<p>طلع الصباح، ولم يصحُ</p><div class="lineup">${dead.map((x) => `<span class="halo dead" style="--d:0">${face(who(x.id, x.name))}</span>`).join('')}</div><b>${dead.map((x) => esc(x.name)).join(' و')}</b>`, 'dawn', 4800];
+    if (!dead.length) return [`<span class="sun"></span><b>لم يمت أحد</b><p>${saved ? 'الطبيب أنقذ الضحية.' : 'مرّت الليلة بسلام.'}</p>${meme('safe')}`, 'dawn', 4200];
+    return [`<p>طلع الصباح، ولم يصحُ</p><div class="lineup">${dead.map((x) => `<span class="halo dead" style="--d:0">${face(who(x.id, x.name))}</span>`).join('')}</div><b>${dead.map((x) => esc(x.name)).join(' و')}</b>${meme('dead')}`, 'dawn', 5200, 'boom'];
   },
   out() {
     const o = S.round.out;
     const left = S.round.left === null ? '' : `<p class="ln">${S.round.left ? `بقي ${mafiaOf(S.round.left)}` : 'لم يبقَ أحد من المافيا'}</p>`;
-    if (!o.id) return [`<b class="type">لم يخرج أحد</b><p class="ln">تعادلت الأصوات أو اخترتم التخطي.</p>`, 'eject', 4200];
-    return [`<span class="float halo">${face(who(o.id, o.name))}</span><b class="type">${esc(o.name)} ${o.role ? (o.role === 'mafia' ? 'كان من المافيا' : `لم يكن مافيا، كان ${ROLES[o.role]}`) : 'خرج من المدينة'}</b>${left}`, 'eject', 6200];
+    if (!o.id) return [`<b class="type">لم يخرج أحد</b><p class="ln">تعادلت الأصوات أو اخترتم التخطي.</p>${meme('skip')}`, 'eject', 5200];
+    return [`<span class="float halo">${face(who(o.id, o.name))}</span><b class="type">${esc(o.name)} ${o.role ? (o.role === 'mafia' ? 'كان من المافيا' : `لم يكن مافيا، كان ${ROLES[o.role]}`) : 'خرج من المدينة'}</b>${left}${o.role ? meme(o.role === 'mafia' ? 'right' : 'wrong') : ''}`, 'eject', 6800, o.role && o.role !== 'mafia' ? 'womp' : ''];
   },
   end() {
     const { win, cast } = S.round;
     const team = cast.filter((c) => (c.role === 'mafia') === (win === 'mafia'));
     const mine = cast.find((c) => c.id === S.me.id);
     const word = mine ? (team.includes(mine) ? 'فزت' : 'خسرت') : 'انتهت اللعبة';
-    return [`<b>${word}</b><p class="ln">${win === 'mafia' ? 'سيطرت المافيا على المدينة' : 'انكشفت المافيا كلها'}</p>${lineup(team.map((c) => who(c.id, c.name)), S.me.id)}`, `role r-${win === 'mafia' ? 'mafia' : 'citizen'}`, 5200];
+    return [`<b>${word}</b><p class="ln">${win === 'mafia' ? 'سيطرت المافيا على المدينة' : 'انكشفت المافيا كلها'}</p>${lineup(team.map((c) => who(c.id, c.name)), S.me.id)}${meme(win)}`, `role r-${win === 'mafia' ? 'mafia' : 'citizen'}`, 5600, mine && !team.includes(mine) ? 'womp' : 'win'];
   }
 };
 let played = '';
@@ -66,7 +100,10 @@ function stage() {
   played = key;
   if (!Prefs.ui.splash && !['roles', 'odd'].includes(kind)) return;
   const c = cinema[kind]();
-  if (c) show(...c);
+  if (!c) return;
+  show(...c);
+  // المؤثر يأتي مع لحظة الكشف في المشهد، لا مع بدايته
+  if (c[3]) setTimeout(() => Sfx.play(c[3]), c[3] === 'boom' ? 1450 : kind === 'out' ? 3000 : 700);
 }
 
 dialogs.role = () => {

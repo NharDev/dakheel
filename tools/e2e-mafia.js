@@ -39,6 +39,9 @@ open(out, async ({ page, ok, wait, errors }) => {
     ok(label, !leak.length && !miss.length, `${leak.length ? `تسرّب: ${leak.join(' ')}` : ''} ${miss.length ? `لم يصل: ${miss.join(' ')}` : `${((Date.now() - t) / 1000).toFixed(1)}ث`}`);
   };
   await heard('البداية: الكل يسمع الكل', () => true);
+  await a.ev("acts.memes();document.querySelector('.memes [data-act=react]').click()");
+  ok('الميم وصل للكل', (await Promise.all(P.map((p) => p.until("document.querySelector('.fly')", 2500)))).every(Boolean));
+  await wait(350); await a.shot('m3-meme'); await a.ev('acts.memes()');
   await a.shot('m3-lobby'); await phone.shot('m3-lobby-phone');
   await a.ev(`say('opts',{mafia:2,turn:25,talk:300,night:45,vote:60,last:20})`); await wait(300);
   await a.ev(`document.querySelector('[data-act=start]').click()`);
@@ -58,6 +61,8 @@ open(out, async ({ page, ok, wait, errors }) => {
   await heard('الليل: صوت المافيا للمافيا فقط', (s, l) => is(s, 'mafia') && is(l, 'mafia'));
   const doc = P[at('doctor')], maf = P[at('mafia')], sn = P[at('sniper')], cit = P[at('citizen')];
   await maf.shot('m5-night-mafia'); await cit.shot('m5-night-citizen'); await phone.shot('m5-night-phone');
+  await maf.ev("say('react',{n:6})"); await wait(500);
+  ok('ميم المافيا ليلًا للمافيا فقط', (await Promise.all(P.map((p) => p.ev("return !!document.querySelector('.fly')")))).every((v, i) => v === is(i, 'mafia')));
   ok('المحادثة مقفلة على المواطن ليلًا', await cit.ev(`return document.querySelector('#chattext').disabled`));
   const victim = at('citizen');
   const mafs = P.filter((_, i) => is(i, 'mafia'));
