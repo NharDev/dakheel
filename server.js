@@ -21,8 +21,8 @@ const TYPES = {
 const ADMIN = process.env.ADMIN_HASH || '184067b84cb584a7a445f5bc145e37c7718d7cfa8a7f9434a1f50176309bbbe2';
 const isAdmin = (key) => crypto.timingSafeEqual(crypto.createHash('sha256').update(String(key || '')).digest(), Buffer.from(ADMIN, 'hex'));
 /** يتغير مع كل تحديث للواجهة، فيعرف المتصفح القديم أن هناك نسخة أحدث. */
-const BUILD = ['js/app.js', 'js/screens.js', 'js/pfps.js', 'js/art.js', 'js/extra.js', 'js/voice.js', 'js/settings.js', 'css/style.css', 'css/game.css', 'index.html'].reduce((h, f) => h.update(fs.readFileSync(path.join(PUBLIC, f))), crypto.createHash('md5')).digest('hex').slice(0, 10);
-const CATALOG = `window.CATALOG=${JSON.stringify({ BUILD, PHASES: game.PHASES, MODES: game.MODES, OPTS: game.OPTS, ROLES: game.ROLES, CATS: game.CATS, MAX: game.MAX })};`;
+const BUILD = ['js/app.js', 'js/screens.js', 'js/party.js', 'js/pfps.js', 'js/art.js', 'js/extra.js', 'js/voice.js', 'js/settings.js', 'css/style.css', 'css/game.css', 'index.html'].reduce((h, f) => h.update(fs.readFileSync(path.join(PUBLIC, f))), crypto.createHash('md5')).digest('hex').slice(0, 10);
+const CATALOG = `window.CATALOG=${JSON.stringify({ BUILD, PHASES: game.PHASES, MODES: game.MODES, OPTS: game.OPTS, FLAGS: game.FLAGS, ROLES: game.ROLES, CATS: game.CATS, MAX: game.MAX })};`;
 
 function send(res, status, type, body, extra) {
   res.writeHead(status, { 'Content-Type': type, 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'same-origin', 'Cache-Control': 'no-cache', ...extra });

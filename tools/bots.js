@@ -18,6 +18,7 @@ NAMES.slice(0, +n).forEach((name, i) => setTimeout(() => {
     if (type === 'fail') console.log(name, s.text);
     if (type !== 'state') return;
     if (s.me.check || s.me.afk) say('here');
+    if (s.phase === 'act' && s.me.in && s.round.star !== s.me.id && s.round.judge !== s.me.id && Math.random() < 0.2) setTimeout(() => say('guess', { text: any(WORDS) }), 1500);
     const key = s.phase + s.turn + (s.round ? s.round.id + s.round.day : '');
     if (key === last || !s.me.in) return;
     last = key;
@@ -28,7 +29,9 @@ NAMES.slice(0, +n).forEach((name, i) => setTimeout(() => {
       if (s.phase === 'talk') setTimeout(() => say('ready', { on: true }), 4000);
       if (s.phase === 'night' && s.me.targets && s.me.targets.length) say('pick', { id: s.round.picks.length ? s.round.picks[0].to : any(s.me.targets) });
       if (s.turn === s.me.id || s.phase === 'last') setTimeout(() => say('pass'), 3000);
-      if (s.phase === 'vote') say('vote', { id: any(mates).id });
+      if (s.phase === 'vote') say('vote', { id: s.mode === 'quip' ? any(s.round.answers.filter((a) => a.k !== s.me.own)).k : any(mates).id });
+      if (s.phase === 'guess' && s.me.options.length) say('guess', { text: any(s.me.options) });
+      if (s.phase === 'end') say('wish', { mode: any(['odd', 'quip', 'who', 'taboo', 'spy']) });
     }, 1000 + Math.random() * 3000);
   });
 }, i * 120));

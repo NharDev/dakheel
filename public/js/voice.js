@@ -114,7 +114,10 @@ const Voice = (() => {
   function applySend(id, s) {
     // السيرفر يحدد لكل لحظة من يسمعني، فصوت المافيا ليلًا لا يصل جهاز غيرهم أصلًا
     const track = room && room.me.to.includes(id) ? mic.track : null;
-    if (s.sender && s.sender.track !== track) s.sender.replaceTrack(track).catch(() => {});
+    // replaceTrack ينفذ لاحقًا، فنقارن بآخر ما طلبناه لا بـ sender.track، وإلا ضاع أمر التشغيل إن جاء بعد الإيقاف مباشرة
+    if (!s.sender || s.want === track) return;
+    s.want = track;
+    s.sender.replaceTrack(track).catch(() => { if (s.want === track) s.want = undefined; });
   }
 
   async function addIce(x, candidate) {
@@ -187,7 +190,7 @@ const Voice = (() => {
   /** اتصال جديد بالخادم: نخبره من جديد بمن يحتاج صوتنا عبره. */
   api.rejoin = () => { for (const [id, s] of sends) if (s.relay) api.relay(id, true); };
   api.route = (id) => (gets.get(id)?.pc.connectionState === 'connected' ? 'صوته يصلك باتصال مباشر.' : performance.now() - (heard.get([...nums].find(([, x]) => x === id)?.[0]) || -1e9) < 60_000 ? 'صوته يصلك عبر الخادم لأن شبكة أحدكما تمنع الاتصال المباشر، وقد يتأخر.' : '');
-  api.stats = () => ({ engine: mic && mic.engine, sends: [...sends.values()].map((s) => [s.pc.connectionState, s.relay]), gets: [...gets.values()].map((g) => [g.pc.connectionState, g.audio.muted]) });
+  api.stats = () => ({ engine: mic && mic.engine, out: [...sends].map(([id, s]) => [id, !!(s.sender && s.sender.track)]), sends: [...sends.values()].map((s) => [s.pc.connectionState, s.relay]), gets: [...gets.values()].map((g) => [g.pc.connectionState, g.audio.muted]) });
 
   // ---------------------------------------------------------------- المايك
   // العزل الذكي: المايك ← DeepFilterNet3 ← WebRTC. غيره: مسار المتصفح كما هو، بلا أي معالجة منا.
@@ -416,6 +419,11 @@ const Sfx = (() => {
     boom() { tone(95, 0, 1.5, 0.6, 'sine', 32); tone(48, 0, 1.7, 0.45, 'triangle', 28); knock(0, 0.5); },
     womp() { [311, 294, 277].forEach((f, i) => tone(f, i * 0.3, 0.28, 0.13, 'sawtooth', f * 0.97)); tone(262, 0.9, 1.1, 0.14, 'sawtooth', 208); },
     win() { [523, 523, 523, 698].forEach((f, i) => tone(f, [0, 0.13, 0.26, 0.42][i], i === 3 ? 0.8 : 0.11, 0.11, 'square')); },
+    act() { [392, 523, 659].forEach((f, i) => tone(f, i * 0.09, 0.16, 0.12, 'square')); },
+    guess() { tone(196, 0, 0.5, 0.18, 'triangle'); tone(185, 0.45, 0.8, 0.18, 'triangle'); },
+    hit() { tone(784, 0, 0.12, 0.13); tone(1175, 0.09, 0.3, 0.13); },
+    skip() { tone(400, 0, 0.14, 0.1, 'sine', 240); },
+    burn() { tone(130, 0, 0.55, 0.2, 'sawtooth', 110); tone(98, 0, 0.55, 0.16, 'square'); },
     pop() { tone(300, 0, 0.12, 0.16, 'sine', 900); },
     roles() { tone(73, 0, 2.2, 0.3, 'sawtooth', 55); tone(220, 0.5, 1.6, 0.1, 'triangle', 208); tone(311, 0.9, 1.4, 0.08, 'triangle'); },
     night() { tone(330, 0, 0.9, 0.1, 'sine', 220); tone(247, 0.5, 1.2, 0.1, 'sine', 165); },

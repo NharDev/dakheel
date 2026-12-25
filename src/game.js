@@ -1,25 +1,37 @@
 'use strict';
 /**
- * الغرف واللاعبون، ولعبة «مين الدخيل»، ونظام الكلام المشترك بين اللعبتين. المافيا في mafia.js.
+ * الغرف واللاعبون، ولعبة «مين الدخيل»، ونظام الكلام المشترك بين اللعبتين. المافيا في mafia.js، والألعاب الخفيفة في party.js.
  * view() هي الباب الوحيد لما يراه كل لاعب، و hears() الباب الوحيد لمن يسمع من.
  */
 const crypto = require('crypto');
 const { CATS, ALL } = require('./questions');
 const makeMafia = require('./mafia');
+const makeParty = require('./party');
 
 const PHASES = {
   lobby: 'قبل البداية', write: 'الكتابة', turns: 'الكلام بالدور', talk: 'النقاش', vote: 'التصويت', result: 'النتيجة', end: 'النتيجة النهائية',
-  roles: 'الأدوار', night: 'الليل', morning: 'الصباح', last: 'الكلمة الأخيرة', out: 'القرار'
+  roles: 'الأدوار', night: 'الليل', morning: 'الصباح', last: 'الكلمة الأخيرة', out: 'القرار', act: 'الشرح', guess: 'فرصة الجاسوس'
 };
-const MODES = { odd: { name: 'مين الدخيل؟', min: 3 }, mafia: { name: 'مافيا', min: makeMafia.MIN } };
+const MODES = {
+  odd: { name: 'مين الدخيل؟', min: 3 }, quip: { name: 'أضحك جواب', min: makeParty.MIN }, who: { name: 'مين فينا؟', min: makeParty.MIN },
+  taboo: { name: 'لا تقولها', min: makeParty.MIN }, spy: { name: 'الجاسوس', min: makeParty.MIN }, mafia: { name: 'مافيا', min: makeMafia.MIN }
+};
 /** القيم المسموحة لكل إعداد في كل لعبة. الصفر: بلا وقت للنقاش، ومُلغى للكلام بالدور والكلمة الأخيرة، وتلقائي لعدد المافيا. */
 const OPTS = {
   odd: { rounds: [3, 5, 8, 12], write: [30, 60, 90], turn: [0, 10, 15, 25], talk: [60, 120, 180, 0], vote: [20, 30, 60] },
+  quip: { rounds: [3, 5, 8], write: [30, 60, 90], vote: [20, 30, 45] },
+  who: { rounds: [5, 10, 15], vote: [15, 25, 40] },
+  taboo: { rounds: [1, 2, 3], act: [45, 60, 90] },
+  spy: { rounds: [3, 5, 8], turn: [10, 15, 25], talk: [60, 120, 180], vote: [20, 30, 45] },
   mafia: { mafia: [0, 1, 2, 3], night: [20, 30, 45], turn: [0, 15, 25, 40], talk: [60, 120, 180, 300], vote: [20, 30, 60], last: [0, 10, 20] }
 };
-const FLAGS = { odd: ['show', 'quiet'], mafia: ['doctor', 'sniper', 'reveal', 'quiet'] };
+const FLAGS = { odd: ['show', 'quiet'], quip: ['quiet'], who: ['secret', 'quiet'], taboo: ['quiet'], spy: ['quiet'], mafia: ['doctor', 'sniper', 'reveal', 'quiet'] };
 const defaults = () => ({
   odd: { rounds: 5, write: 60, turn: 15, talk: 120, vote: 30, show: true, quiet: true, cats: Object.keys(CATS) },
+  quip: { rounds: 5, write: 60, vote: 30, quiet: true },
+  who: { rounds: 10, vote: 25, secret: true, quiet: false },
+  taboo: { rounds: 1, act: 60, quiet: true },
+  spy: { rounds: 3, turn: 15, talk: 120, vote: 30, quiet: true },
   mafia: { mafia: 0, night: 30, turn: 0, talk: 120, vote: 30, last: 10, doctor: true, sniper: true, reveal: true, quiet: true }
 });
 
@@ -95,7 +107,7 @@ function addPlayer(room, d) {
   const p = {
     id: uid(5), tid: tempId(), num: room.nextNum++, token: uid(16), name: d.name, host: !room.players.length,
     look: lookOf(d.look), color: '', frame: '', title: '', pic: null, locked: false, device: d.device,
-    seenAt: now(), check: 0, afk: 0, gone: false, net: 0, connected: true, goneAt: 0, hold: 0, mic: false, silenced: false, score: 0
+    seenAt: now(), check: 0, afk: 0, gone: false, net: 0, connected: true, goneAt: 0, hold: 0, mic: false, silenced: false, score: 0, wins: 0
   };
   restyle(p, d.style);
   room.players.push(p);
@@ -109,7 +121,7 @@ function createRoom(d) {
   const ask = askOf(d);
   if (!ask.name) return err('اكتب اسمك أولًا.');
   const room = {
-    code: newCode(), phase: 'lobby', endsAt: 0, no: 0, round: null, turn: null, voids: 0, used: [], mode: has(MODES, d.mode) ? d.mode : 'odd', all: defaults(), opts: null,
+    code: newCode(), phase: 'lobby', endsAt: 0, no: 0, round: null, turn: null, voids: 0, queue: [], total: 0, wish: new Map(), used: [], mode: has(MODES, d.mode) ? d.mode : 'odd', all: defaults(), opts: null,
     players: [], nextNum: 1, locked: false, chat: [],
     // الحارس: حساب واحد لكل جهاز، موافقة على كل دخول، دقائق الخمول قبل السؤال، إخراج من يبقى AFK
     guard: { device: true, everyone: false, idle: 10, kick: false }, waiting: [], barred: new Set(),
@@ -181,7 +193,9 @@ function removePlayer(room, p) {
     return;
   }
   const r = room.round;
+  if (room.wish) room.wish.delete(p.id);
   if (r && room.mode === 'mafia') { mafia.drop(room, p.id); turnCheck(room); return; }
+  if (r && party.is(room)) { party.drop(room, p.id); turnCheck(room); return; }
   if (!r || !['write', 'turns', 'talk', 'vote'].includes(room.phase) || !r.ids.includes(p.id)) return;
   if (r.odd === p.id) return cancelRound(room, 'خرج الدخيل من الروم، فأُلغيت الجولة.');
   r.ids = r.ids.filter((id) => id !== p.id);
@@ -205,7 +219,15 @@ function expel(room, t, why, bar = true) {
 function setPhase(room, phase, ms) {
   room.phase = phase;
   room.endsAt = ms ? now() + ms : 0;
+  if (phase === 'end') crown(room);
   emit(room, 'fx', { kind: phase });
+}
+/** فاز باللعبة: يأخذ كأسًا تبقى معه حين ينتقل الفريق إلى لعبة ثانية. */
+function crown(room) {
+  const r = room.round;
+  room.wish = new Map();
+  const top = Math.max(0, ...room.players.map((p) => p.score));
+  for (const p of room.players) if (room.mode === 'mafia' ? r.roles.has(p.id) && (r.roles.get(p.id) === 'mafia') === (r.win === 'mafia') : top && p.score === top) p.wins = (p.wins || 0) + 1;
 }
 /** الكلام بالدور: لكل واحد وقته وحده، ثم يُفتح النقاش. مشترك بين اللعبتين. */
 function startTurns(room, list) {
@@ -214,7 +236,7 @@ function startTurns(room, list) {
   room.turn = { list, i: -1 };
   return nextTurn(room);
 }
-const speaker = (room) => (room.phase === 'turns' && room.turn ? room.turn.list[room.turn.i] : '');
+const speaker = (room) => (room.phase === 'turns' && room.turn ? room.turn.list[room.turn.i] : room.phase === 'act' && room.round ? room.round.star : '');
 function nextTurn(room) {
   const t = room.turn;
   t.fresh = t.i < 0 && room.mode === 'odd'; // مشهد الأدوار يغطي أول ثوانٍ، فنعوّض أول متكلم
@@ -234,6 +256,7 @@ function turnCheck(room) {
   return true;
 }
 const mafia = makeMafia({ byId, present, setPhase, log, resync, startTurns });
+const party = makeParty({ byId, present, setPhase, log, startTurns, err, OK, fx: (room, kind) => emit(room, 'fx', { kind }) });
 
 function startGame(room) {
   const list = room.players.filter(present);
@@ -241,7 +264,9 @@ function startGame(room) {
   if (list.length < min) return err(`لعبة ${name} تحتاج ${min} لاعبين على الأقل.`);
   room.chat = room.chat.filter((m) => !m.ch || m.ch === 'all');
   room.voids = 0;
+  if (room.mode !== 'mafia') { room.no = 0; for (const p of room.players) p.score = 0; }
   if (room.mode === 'odd') return startRound(room);
+  if (party.is(room)) return party.start(room, list);
   room.no += 1;
   mafia.start(room, list);
   for (const p of room.players) resync(room, p);
@@ -282,6 +307,7 @@ function cancelRound(room, why) {
   setPhase(room, 'result', VOID_MS);
 }
 function nextStep(room) {
+  if (party.is(room)) return party.next(room);
   const r = room.round;
   if (r && r.void) {
     if (room.voids < MAX_VOIDS) return startRound(room, true);
@@ -296,6 +322,7 @@ function nextStep(room) {
 function settle(room, force) {
   if (room.phase === 'turns') { if (force) nextTurn(room); return !!force; }
   if (room.mode === 'mafia') return room.round ? mafia.settle(room, force) : false;
+  if (party.is(room)) return party.settle(room, force);
   const r = room.round;
   const on = r ? r.ids.map((id) => byId(room, id)).filter((p) => p && present(p)) : [];
   if (room.phase === 'write') {
@@ -383,13 +410,16 @@ function hears(room, a, b) {
     return mafia.hears(room, a.id, b.id);
   }
   if (phase === 'turns') return speaker(room) === a.id;
+  if (phase === 'act') return speaker(room) === a.id || !room.opts.quiet;
+  if (phase === 'roles') return false;
+  if (room.mode === 'quip' && phase === 'vote') return true;
   return !(room.opts.quiet && (phase === 'write' || phase === 'vote'));
 }
 /** وصف حال مايكه الآن، تعرضه الواجهة في سطر واحد. */
 function voiceState(room, p) {
   if (p.silenced) return 'muted';
-  if (!hears(room, p, p)) return room.phase === 'turns' || room.phase === 'last' ? 'wait' : 'closed';
-  if (room.phase === 'turns' && speaker(room) === p.id) return 'turn';
+  if (!hears(room, p, p)) return ['turns', 'last', 'act'].includes(room.phase) ? 'wait' : 'closed';
+  if (speaker(room) === p.id) return 'turn';
   if (room.mode === 'mafia' && mafia.playing(room)) {
     if (!room.round.alive.has(p.id)) return 'dead';
     if (room.phase === 'night') return 'mafia';
@@ -400,13 +430,26 @@ function voiceState(room, p) {
 function chatChannel(room, p) {
   if (idle(room) || !room.round) return 'all';
   if (room.mode === 'mafia') return mafia.chatChannel(room, p.id);
+  if (['roles', 'act'].includes(room.phase)) return '';
+  if (room.mode === 'quip' && room.phase === 'vote') return 'all';
   return room.opts.quiet && ['write', 'vote'].includes(room.phase) ? '' : 'all';
 }
 
 // ------------------------------------------------------------------ الأوامر
 
 const hostActs = {
-  start(room) { return room.phase === 'lobby' || (room.phase === 'end' && room.mode === 'mafia') ? startGame(room) : null; },
+  start(room) { return idle(room) ? startGame(room) : null; },
+  /** لعبة ثانية بنفس الفريق مباشرة من شاشة النهاية. */
+  next(room, p, d) {
+    if (room.phase !== 'end' || !has(MODES, d.mode)) return null;
+    const { min, name } = MODES[d.mode];
+    if (room.players.filter(present).length < min) return err(`لعبة ${name} تحتاج ${min} لاعبين على الأقل.`);
+    if (d.mode !== room.mode) { room.no = 0; for (const x of room.players) x.score = 0; }
+    room.mode = d.mode;
+    room.opts = room.all[d.mode];
+    log(room, `اللعبة الآن: ${name}`);
+    return startGame(room);
+  },
   /** المضيف يتخطى ما بقي من وقت المرحلة. */
   skip(room) {
     if (!room.round || idle(room)) return null;
@@ -506,14 +549,24 @@ const playerActs = {
   },
   /** أنهى كلمته قبل وقتها. */
   pass(room, p) {
+    if (room.phase === 'act') return party.pass(room, p);
     if (room.phase === 'last' && room.round.accused === p.id) { settle(room, true); return OK; }
     if (speaker(room) !== p.id) return null;
     nextTurn(room);
     return OK;
   },
+  guess(room, p, d) { return party.is(room) && room.round ? party.guess(room, p, clean(d.text, 40)) : null; },
+  burn(room, p) { return room.phase === 'act' ? party.burn(room, p) : null; },
+  /** كل لاعب يقترح اللعبة القادمة، والمضيف يختار. */
+  wish(room, p, d) {
+    if (room.phase !== 'end' || !has(MODES, d.mode)) return null;
+    room.wish.set(p.id, d.mode);
+    return OK;
+  },
   pick(room, p, d) { return room.mode === 'mafia' && room.round ? mafia.pick(room, p, d) : null; },
   vote(room, p, d) {
     if (room.mode === 'mafia') return room.round ? mafia.vote(room, p, d) : null;
+    if (party.is(room)) return room.round ? party.vote(room, p, d) : null;
     const r = room.round;
     if (room.phase !== 'vote' || !r.ids.includes(p.id) || !r.ids.includes(d.id) || d.id === p.id) return null;
     r.votes.set(p.id, d.id);
@@ -633,6 +686,7 @@ function view(room, me) {
   const r = room.round;
   const { phase } = room;
   const maf = room.mode === 'mafia' && !!r;
+  const fun = !!r && party.is(room);
   const mine = !!r && r.ids.includes(me.id);
   const done = (p) => !!r && ((phase === 'write' && r.answers.has(p.id)) || (phase === 'talk' && r.ready.has(p.id)) || (phase === 'vote' && r.votes.has(p.id)));
   return {
@@ -640,11 +694,12 @@ function view(room, me) {
     turnsLeft: phase === 'turns' && room.turn ? room.turn.list.length - room.turn.i - 1 : 0,
     players: room.players.map((p) => ({
       id: p.id, tid: p.tid, num: p.num, name: p.name, host: p.host, look: p.look, color: p.color, frame: p.frame, title: p.title, pic: picUrl(room, p),
-      on: p.connected, mic: p.mic, speak: hears(room, p, me), silenced: p.silenced, afk: !!p.afk, net: p.net, score: p.score,
+      on: p.connected, mic: p.mic, speak: hears(room, p, me), silenced: p.silenced, afk: !!p.afk, net: p.net, score: p.score, wins: p.wins || 0,
       in: !!r && r.ids.includes(p.id), done: done(p),
       ...(maf ? { alive: r.alive.has(p.id), role: mafia.seesRole(room, me.id, p.id) ? r.roles.get(p.id) : '' } : {})
     })),
-    round: maf ? mafia.view(room, me) : r && oddView(room, r),
+    wish: phase === 'end' ? [...room.wish].map(([id, mode]) => ({ id, mode })) : [],
+    round: maf ? mafia.view(room, me) : fun ? party.view(room) : r && oddView(room, r),
     guard: me.host ? room.guard : null,
     waiting: me.host ? room.waiting.map((w) => ({ id: w.id, name: w.name, look: w.look, why: w.why })) : [],
     me: {
@@ -652,7 +707,7 @@ function view(room, me) {
       speak: hears(room, me, me), voice: voiceState(room, me), chat: me.silenced ? '' : chatChannel(room, me),
       to: room.players.filter((p) => p !== me && hears(room, me, p)).map((p) => p.id), // من يُرسل إليه صوتي أصلًا
       ready: mine && r.ready.has(me.id), vote: (mine && r.votes.get(me.id)) || '',
-      ...(maf ? mafia.mine(room, me) : { question: mine && !(phase === 'result' && r.void) ? (me.id === r.odd ? r.other : r.main) : '', answer: (mine && r.answers.get(me.id)) || '' })
+      ...(maf ? mafia.mine(room, me) : fun ? party.mine(room, me) : { question: mine && !(phase === 'result' && r.void) ? (me.id === r.odd ? r.other : r.main) : '', answer: (mine && r.answers.get(me.id)) || '' })
     }
   };
 }
@@ -670,14 +725,19 @@ function oddView(room, r) {
 
 /** غرفة وصلت من نسخة أقدم لا تعرف المافيا. */
 function adopt(room) {
-  if (room.all) return;
+  if (room.all) {
+    room.all = { ...defaults(), ...room.all };
+    room.wish = room.wish || new Map();
+    room.queue = room.queue || [];
+    return;
+  }
   const all = defaults();
   Object.assign(all.odd, room.opts, { turn: 0 });
-  Object.assign(room, { mode: 'odd', all, opts: all.odd, turn: null, voids: 0 });
+  Object.assign(room, { mode: 'odd', all, opts: all.odd, turn: null, voids: 0, queue: [], wish: new Map() });
 }
 function sweep() {
   const t = now();
   for (const room of rooms.values()) if (!room.players.some((p) => p.connected) && t - room.activeAt > 30 * 60_000) rooms.delete(room.code);
 }
 
-module.exports = { rooms, PHASES, MODES, OPTS, ROLES: makeMafia.ROLES, mafiaCount: makeMafia.mafiaCount, CATS, MAX, createRoom, joinRoom, cancelWait, act, disconnect, leave, tick, view, history, hears, adopt, sweep, adminList, adminDo };
+module.exports = { rooms, PHASES, MODES, OPTS, FLAGS, ROLES: makeMafia.ROLES, mafiaCount: makeMafia.mafiaCount, CATS, MAX, createRoom, joinRoom, cancelWait, act, disconnect, leave, tick, view, history, hears, adopt, sweep, adminList, adminDo };

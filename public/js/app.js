@@ -1,4 +1,4 @@
-/* global CATALOG, Art, PFPS, Voice, Sfx, Prefs, Admin, mafiaScreens, stage, joke, flyMeme, MEMES */
+/* global CATALOG, Art, PFPS, Voice, Sfx, Prefs, Admin, mafiaScreens, party, partySetup, nextGame, stage, joke, flyMeme, MEMES */
 const { PHASES, MODES, OPTS, ROLES, CATS, MAX } = CATALOG;
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -51,8 +51,13 @@ function paint(el, html) {
   if (el._html === html) return;
   const a = document.activeElement;
   const key = el.contains(a) && a.dataset.k;
+  // خانة data-keep لا تفقد ما كُتب فيها حين تصل حالة جديدة
+  const kept = $('[data-keep]', el);
+  const typing = kept === a;
   el._html = html;
   el.innerHTML = html;
+  const again = kept && $(`#${kept.id}`, el);
+  if (again) { again.value = kept.value; if (typing) { again.focus({ preventScroll: true }); again.setSelectionRange(kept.selectionStart, kept.selectionEnd); } }
   if (key) $(`[data-k="${CSS.escape(key)}"]`, el)?.focus();
 }
 const btn = (act, ic, label, cls = '', data = '') => `<button type="button" class="${cls}" data-act="${act}" data-k="${act}" aria-label="${label}" ${data}>${ic ? icon(ic) : ''}<span>${label}</span></button>`;
@@ -179,9 +184,12 @@ const on = {
 };
 
 let splashTimer;
+/** المشهد يخص مرحلته: إذا انتقلت اللعبة قبله يختفي ولا يغطي ما بعده. */
+const sceneOf = () => `${S.phase}${S.round ? S.round.id : ''}${S.round && S.round.day ? S.round.day : ''}`;
 function show(html, cls, ms) {
   const el = $('#splash');
   el.className = cls;
+  el.dataset.of = sceneOf();
   el.innerHTML = html;
   el.hidden = false;
   clearTimeout(splashTimer);
@@ -203,9 +211,10 @@ let homeTab = 'create';
 let memesOpen = false;
 let homeMode = MODES[store.get('mode')] ? store.get('mode') : 'odd';
 const homeFace = () => { const s = store.get('style') || {}; return face({ look: myLook, pic: s.pic, frame: s.frame }); };
-const MODE_TEXT = { odd: 'سؤال للكل، وسؤال مختلف لواحد', mafia: 'مافيا وطبيب وقناص ومواطنون' };
+const MODE_TEXT = { odd: 'سؤال للكل، وسؤال مختلف لواحد', quip: 'اكتب، والأضحك يفوز', who: 'صوّتوا على بعض', taboo: 'اشرحها بلا كلمات ممنوعة', spy: 'الكل يعرف الكلمة إلا واحد', mafia: 'ليل وقتل ونقاش وتصويت' };
+const MODE_ICON = { odd: 'people', quip: 'meme', who: 'hand1', taboo: 'taboo', spy: 'spy', mafia: 'mafia' };
 /** بطاقتا اختيار اللعبة، في الصفحة الأولى وفي الروم للمضيف. */
-const modeCards = (sel, act) => `<div class="modes">${Object.entries(MODES).map(([k, m]) => `<button type="button" class="mode m-${k}" data-act="${act}" data-m="${k}" data-k="m${k}" aria-pressed="${k === sel}">${icon(k === 'odd' ? 'people' : 'mafia')}<span><b>${m.name}</b><small>${MODE_TEXT[k]}</small><small>من ${m.min} إلى ${MAX} لاعبًا</small></span></button>`).join('')}</div>`;
+const modeCards = (sel, act) => `<div class="modes">${Object.entries(MODES).map(([k, m]) => `<button type="button" class="mode m-${k}" data-act="${act}" data-m="${k}" data-k="m${k}" aria-pressed="${k === sel}">${icon(MODE_ICON[k])}<span><b>${m.name}</b><small>${MODE_TEXT[k]}</small><small>من ${m.min} إلى ${MAX}</small></span></button>`).join('')}</div>`;
 /**
  * جدار الصور خلف الصفحة الأولى، يتحرك بلا نهاية: كل صف نسختان متطابقتان،
  * فحين تخرج الأولى تكون الثانية في مكانها تمامًا ولا يظهر أي قطع.
@@ -231,7 +240,7 @@ function wall() {
   }).join('');
 }
 addEventListener('resize', () => { if (!$('#home').hidden) wall(); });
-const TAGS = ['لعبتان بالصوت مع أصحابك. افتح روم، أرسل الرابط، والعبوا.', 'الساكت من أول الجولة؟ مشبوه.', 'صاحبك اللي بيقول «والله مو أنا» هو.', 'هون الصداقات بتنتهي بتصويت.', 'لا تثق بحدا صورته حمامة.'];
+const TAGS = ['ست ألعاب بالصوت مع أصحابك. افتح روم، أرسل الرابط، والعبوا.', 'الساكت من أول الجولة؟ مشبوه.', 'صاحبك اللي بيقول «والله مو أنا» هو.', 'هون الصداقات بتنتهي بتصويت.', 'لا تثق بحدا صورته حمامة.'];
 setInterval(() => { const t = $('#tag'); if (t) { t.dataset.n = (+t.dataset.n + 1) % TAGS.length; t.textContent = TAGS[t.dataset.n]; t.style.animation = 'none'; void t.offsetWidth; t.style.animation = ''; } }, 5000);
 function home(code = (/^\/s\/([A-Za-z0-9]+)/.exec(location.pathname) || [])[1]) {
   $('#room').hidden = true;
@@ -271,6 +280,7 @@ function render() {
   panel();
   bar();
   live();
+  if ($('#splash').dataset.of !== sceneOf()) $('#splash').hidden = true;
   stage();
   const c = $('#check');
   const ask = S.me.check || S.me.afk;
@@ -294,12 +304,13 @@ function queue() {
 }
 
 /** رأس المرحلة: رقم الجولة واسم المرحلة والوقت. */
-const head = (note = '') => `<div class="qhead"><span>${S.mode === 'mafia' ? (S.round.day ? `اليوم ${S.round.day}` : '') : `الجولة ${S.no} من ${S.opts.rounds}`}</span><b>${PHASES[S.phase]}</b>${S.endsAt ? `<time data-end="${S.endsAt}" data-total="1"></time>` : `<span>${note || 'بلا وقت'}</span>`}</div>`;
-const LABEL = { mafia: ['عدد المافيا', (n) => n || 'تلقائي'], night: ['مدة الليل', (n) => `${n} ث`], turn: ['دور كل لاعب في الكلام', (n) => (n ? `${n} ث` : 'بدون')], last: ['الكلمة الأخيرة', (n) => (n ? `${n} ث` : 'بدون')], rounds: ['عدد الجولات', (n) => n], write: ['وقت الكتابة', (n) => `${n} ث`], talk: ['وقت النقاش', (n) => (n ? `${n / 60} د` : 'مفتوح')], vote: ['وقت التصويت', (n) => `${n} ث`] };
+const head = (note = '') => `<div class="qhead"><span>${S.mode === 'mafia' ? (S.round.day ? `اليوم ${S.round.day}` : '') : `${S.mode === 'taboo' ? 'الدور' : 'الجولة'} ${S.no} من ${S.round.total || S.opts.rounds}`}</span><b>${PHASES[S.phase]}</b>${S.endsAt ? `<time data-end="${S.endsAt}" data-total="1"></time>` : `<span>${note || 'بلا وقت'}</span>`}</div>`;
+const LABEL = { mafia: ['عدد المافيا', (n) => n || 'تلقائي'], night: ['مدة الليل', (n) => `${n} ث`], turn: ['دور كل لاعب في الكلام', (n) => (n ? `${n} ث` : 'بدون')], last: ['الكلمة الأخيرة', (n) => (n ? `${n} ث` : 'بدون')], act: ['وقت الشرح', (n) => `${n} ث`], rounds: ['عدد الجولات', (n) => n], write: ['وقت الكتابة', (n) => `${n} ث`], talk: ['وقت النقاش', (n) => (n ? `${n / 60} د` : 'مفتوح')], vote: ['وقت التصويت', (n) => `${n} ث`] };
 
 const screens = {
   lobby() {
     const o = S.opts;
+    const fun = !!party[S.mode];
     const n = S.players.filter((p) => p.on && !p.afk).length;
     const pick = (k) => seg(LABEL[k][0], `o-${k}`, OPTS[S.mode][k].map((v) => [v, LABEL[k][1](v)]), o[k], `data-opt="${k}"`);
     const flag = (k, l) => `<label class="check"><input type="checkbox" data-opt="${k}" data-k="o${k}"${o[k] ? ' checked' : ''}> ${l}</label>`;
@@ -309,7 +320,7 @@ const screens = {
     const m = Math.max(1, Math.min(o.mafia || (n < 7 ? 1 : n < 11 ? 2 : 3), Math.floor((n - 1) / 3)));
     const deal = maf ? [['mafia', m], ['doctor', +o.doctor], ['sniper', +o.sniper], ['citizen', Math.max(0, n - m - o.doctor - o.sniper)]].filter(([, c]) => c) : [];
     const cast = maf ? `<div class="deal">${n < min ? '' : deal.map(([k, c]) => `<span class="r-${k}">${icon(k)}${c} ${ROLES[k]}</span>`).join('')}</div>` : '';
-    const set = !S.me.host ? `<p class="sum">${maf ? `مافيا: ليل ${o.night} ثانية، ونقاش ${o.talk / 60} دقيقة.` : `${o.rounds} جولات، ${o.write} ثانية للكتابة، و${o.talk ? `${o.talk / 60} دقيقة للنقاش` : 'نقاش بلا وقت'}. الأسئلة: ${o.cats.map((c) => CATS[c]).join('، ')}.`}</p>`
+    const set = fun ? partySetup() : !S.me.host ? `<p class="sum">${maf ? `مافيا: ليل ${o.night} ثانية، ونقاش ${o.talk / 60} دقيقة.` : `${o.rounds} جولات، ${o.write} ثانية للكتابة، و${o.talk ? `${o.talk / 60} دقيقة للنقاش` : 'نقاش بلا وقت'}. الأسئلة: ${o.cats.map((c) => CATS[c]).join('، ')}.`}</p>`
       : maf ? `<div class="setup"><div class="pair2">${pick('mafia')}${pick('talk')}${pick('night')}${pick('vote')}${pick('turn')}${pick('last')}</div>${flag('doctor', 'طبيب')}${flag('sniper', 'قناص')}${flag('reveal', 'اكشف دور من يموت أو يخرج')}${flag('quiet', 'اكتم المايكات وقت التصويت')}</div>`
         : `<div class="setup"><fieldset class="cats"><legend>أنواع الأسئلة</legend><div>${Object.entries(CATS).map(([k, l]) => `<label><input type="checkbox" data-cat="${k}" data-k="c${k}"${o.cats.includes(k) ? ' checked' : ''}><span>${l}</span></label>`).join('')}</div></fieldset>
       <div class="pair2">${pick('rounds')}${pick('talk')}${pick('write')}${pick('vote')}${pick('turn')}</div>${flag('show', 'اكشف سؤال الأغلبية وقت النقاش')}${flag('quiet', 'اكتم المايكات وقت الكتابة والتصويت')}</div>`;
@@ -349,10 +360,11 @@ const screens = {
     const top = list[0].score;
     const wins = list.filter((p) => p.score === top);
     return `<section class="q">${top ? `<p class="sub">${wins.length > 1 ? 'تعادل في المركز الأول' : 'الفائز'}</p><h2 class="win">${wins.map((p) => esc(p.name)).join(' و')}</h2>` : '<h2>لا أحد أخذ نقاطًا</h2>'}
-      <ol class="rank">${list.map((p) => `<li class="${top && p.score === top ? 'first' : ''}"><b>${list.findIndex((x) => x.score === p.score) + 1}</b><span class="face">${face(p)}</span>${nameTag(p, p.id === S.me.id ? ' (أنت)' : '')}<em>${p.score}</em></li>`).join('')}</ol>
-      ${S.me.host ? btn('lobby', null, 'العبوا من جديد', 'solid wide') : '<p class="sub">بانتظار المضيف للعبة جديدة.</p>'}</section>`;
+      <ol class="rank">${list.map((p) => `<li class="${top && p.score === top ? 'first' : ''}"><b>${list.findIndex((x) => x.score === p.score) + 1}</b><span class="face">${face(p)}</span>${nameTag(p, p.id === S.me.id ? ' (أنت)' : '')}${cups(p)}<em>${p.score}</em></li>`).join('')}</ol></section>${nextGame()}`;
   }
 };
+/** كم لعبة فاز بها في هذا الروم. */
+const cups = (p) => (p.wins ? `<span class="cups" title="فاز بـ ${p.wins}">${icon('cup')}${p.wins}</span>` : '');
 /** وقت النقاش: سؤال الأغلبية إن كان مكشوفًا، وتنبيه خاص بالدخيل لا يراه غيره. */
 /** وقت الأدوار: السؤال بخط صغير فوق المتكلم، ومع تنبيه الدخيل. */
 function oddNote() {
@@ -382,12 +394,13 @@ function cards() {
 function play() {
   const el = $('#play');
   // التركيز على خانة الجواب مرة واحدة في كل جولة، وعلى الجوال لا نفتح لوحة المفاتيح في وجهه
-  paint(el, (S.round && S.round.kind === 'mafia' ? mafiaScreens : screens)[S.phase]());
+  paint(el, (S.round && S.round.kind === 'mafia' ? mafiaScreens : (S.round && party[S.round.kind]) || screens)[S.phase]());
   const key = `${S.phase}${S.round && S.round.id}${editing}`;
   if (el.dataset.key !== key) {
     el.dataset.key = key;
     $('#court').scrollTo({ top: 0, behavior: 'instant' });
     if (S.phase === 'write' && matchMedia('(pointer:fine)').matches) $('#ans')?.focus();
+    if (S.phase === 'act' && matchMedia('(pointer:fine)').matches) $('#guess')?.focus();
   }
 }
 
@@ -399,7 +412,7 @@ function seat(p) {
 }
 /** في الكتابة والبداية كل اللاعبين هنا. بعدها تصير البطاقات هي المقاعد، ويبقى هنا المتفرجون. */
 function seats() {
-  const all = ['lobby', 'write'].includes(S.phase) || (S.round && S.round.void);
+  const all = ['lobby', 'write', 'act'].includes(S.phase) || (S.mode === 'quip' && S.phase === 'vote') || (S.mode === 'taboo' && S.phase === 'result') || (S.round && S.round.void);
   const list = S.phase === 'end' ? [] : S.players.filter((p) => all || !p.in);
   paint($('#seats'), list.length ? `${all ? '' : '<h3>يتفرجون</h3>'}<div class="seats">${list.map(seat).join('')}</div>` : '');
 }
@@ -418,7 +431,7 @@ function panel() {
   if (tab === 'chat') {
     paint(el, chats.map((m) => (m.sys ? `<p class="sys">${esc(m.text)}</p>` : `<article class="msg${m.ch && m.ch !== 'all' ? ` ch-${m.ch}` : ''}">${m.ch && m.ch !== 'all' ? `<em>${m.ch === 'mafia' ? 'المافيا' : 'الأموات'}</em>` : ''}<b${m.color ? ` style="color:${m.color}"` : ''}>${esc(m.name)}</b><small>${clock(m.at)}</small><p>${esc(m.text)}</p></article>`)).join(''));
   } else {
-    paint(el, [...S.players].sort((a, b) => b.score - a.score).map((p) => `<button type="button" class="row${p.on && !p.afk ? '' : ' away'}" data-act="person" data-id="${p.id}" data-k="r${p.id}" data-num="${p.num}"><span class="face">${face(p)}</span><span class="nm">${nameTag(p)}<small>${[p.host ? 'المضيف' : '', p.role ? ROLES[p.role] : '', p.alive === false && p.in ? 'خارج اللعبة' : '', p.on ? (p.afk ? 'AFK' : '') : 'غير متصل'].filter(Boolean).join('، ')}</small></span>${p.silenced ? icon('quiet') : p.mic ? icon('mic') : ''}${p.on ? `<i class="net n${p.net}" role="img" aria-label="${NET[p.net]}" title="${NET[p.net]}"></i>` : ''}<em class="score">${p.score}</em></button>`).join(''));
+    paint(el, [...S.players].sort((a, b) => b.score - a.score).map((p) => `<button type="button" class="row${p.on && !p.afk ? '' : ' away'}" data-act="person" data-id="${p.id}" data-k="r${p.id}" data-num="${p.num}"><span class="face">${face(p)}</span><span class="nm">${nameTag(p)}<small>${[p.host ? 'المضيف' : '', p.role ? ROLES[p.role] : '', p.alive === false && p.in ? 'خارج اللعبة' : '', p.on ? (p.afk ? 'AFK' : '') : 'غير متصل'].filter(Boolean).join('، ')}</small></span>${cups(p)}${p.silenced ? icon('quiet') : p.mic ? icon('mic') : ''}${p.on ? `<i class="net n${p.net}" role="img" aria-label="${NET[p.net]}" title="${NET[p.net]}"></i>` : ''}<em class="score">${p.score}</em></button>`).join(''));
   }
   el.dataset.tab = tab;
   if (stick && tab === 'chat') el.scrollTo({ top: el.scrollHeight, behavior: 'instant' });
@@ -430,8 +443,8 @@ function voiceLine() {
   if (['lobby', 'end'].includes(S.phase) && v !== 'muted') return '';
   const now = byId(S.turn || (S.round && S.round.accused));
   const text = {
-    open: 'الكلام مفتوح، والكل يسمعك', turn: 'دورك، الكل يسمعك وحدك', mafia: 'تسمعك المافيا فقط', dead: S.me.in ? 'تسمع الكل، ولا يسمعك إلا الأموات' : 'تتفرج، ولا يسمعك اللاعبون',
-    wait: now ? `يتكلم ${esc(now.name)}، انتظر` : 'انتظر دورك', closed: 'المايكات مقفلة في هذه المرحلة', muted: 'كتم المضيف صوتك'
+    open: 'الكلام مفتوح، والكل يسمعك', turn: S.phase === 'act' && !S.opts.quiet ? 'دورك، والكل يسمعك' : 'دورك، الكل يسمعك وحدك', mafia: 'تسمعك المافيا فقط', dead: S.me.in ? 'تسمع الكل، ولا يسمعك إلا الأموات' : 'تتفرج، ولا يسمعك اللاعبون',
+    wait: now && S.phase === 'act' ? `يشرح ${esc(now.name)}، والتخمين كتابة` : now ? `يتكلم ${esc(now.name)}، انتظر` : 'انتظر دورك', closed: 'المايكات مقفلة في هذه المرحلة', muted: 'كتم المضيف صوتك'
   }[v];
   return `<p class="vline v-${v}"><i></i>${text}${Voice.on || !['open', 'turn', 'mafia'].includes(v) ? '' : '. مايكك مغلق'}</p>`;
 }
@@ -445,7 +458,7 @@ function bar() {
   const pass = S.phase === 'last' && S.me.voice === 'turn' ? btn('pass', 'check', 'أنهيت كلامي', 'solid') : '';
   const few = S.players.filter((p) => p.on && !p.afk).length < MODES[S.mode].min;
   const go = h && S.phase === 'lobby' ? btn('start', 'next', 'ابدأ اللعبة', few ? '' : 'solid', few ? 'disabled' : '') : '';
-  const label = { write: 'أنهِ الكتابة', turns: 'تخطَّ الدور', talk: 'ابدأ التصويت', roles: 'ابدأ الليل', morning: 'ابدأ النقاش', out: 'أكمل', ...(maf ? {} : { vote: 'أنهِ التصويت' }) }[S.phase];
+  const label = { write: 'أنهِ الكتابة', turns: 'تخطَّ الدور', talk: 'ابدأ التصويت', roles: maf ? 'ابدأ الليل' : 'ابدأ التلميحات', act: 'أنهِ الدور', guess: 'أكمل', morning: 'ابدأ النقاش', out: 'أكمل', ...(maf ? {} : { vote: 'أنهِ التصويت' }) }[S.phase];
   const skip = h && label ? btn('skip', 'next', label) : '';
   const stop = h && !['lobby', 'end'].includes(S.phase) ? btn('dlg', 'x', 'أوقف اللعبة', '', 'data-kind="stop"') : '';
   const memes = S.me.chat ? btn('memes', 'meme', 'ميمز', memesOpen ? 'active' : '') : '';
@@ -469,7 +482,7 @@ function live() {
     e.classList.toggle('talking', mine ? selfTalking : Voice.speaking(+e.dataset.num, e.dataset.id));
   });
   const left = S.endsAt - t;
-  if (S.endsAt && ['write', 'vote', 'night', 'turns'].includes(S.phase) && left > 0 && left < 5000 && lastTick !== Math.ceil(left / 1000)) { lastTick = Math.ceil(left / 1000); Sfx.play('tick'); }
+  if (S.endsAt && ['write', 'vote', 'night', 'turns', 'act', 'guess'].includes(S.phase) && left > 0 && left < 5000 && lastTick !== Math.ceil(left / 1000)) { lastTick = Math.ceil(left / 1000); Sfx.play('tick'); }
   if (S.phase === 'write' && S.endsAt && left < 1300 && autoSent !== S.round.id) {
     autoSent = S.round.id;
     const v = $('#ans')?.value.trim();

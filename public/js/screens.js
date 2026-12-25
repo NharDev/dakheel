@@ -1,4 +1,4 @@
-/* global CATALOG, Art, PFPS, Prefs, Sfx, S, $, esc, btn, icon, face, nameTag, who, byId, PHASES, ROLES, screens, dialogs, opened, acts, show, seg, say, store, myLook, setLook, draft, stSet, openDialog, close, head, home, homeFace */
+/* global CATALOG, Art, PFPS, Prefs, Sfx, S, $, esc, btn, icon, face, nameTag, who, byId, PHASES, ROLES, screens, dialogs, opened, acts, show, seg, say, store, myLook, setLook, draft, stSet, openDialog, close, head, home, homeFace, partyRules, nextGame */
 /** عرض الأدوار، وشاشات المافيا، ومختار الصور. */
 
 // ------------------------------------------------------------------ الأدوار
@@ -94,16 +94,16 @@ function stage() {
   const r = S.round;
   if (!r) { played = ''; return; }
   const maf = r.kind === 'mafia';
-  const kind = maf ? S.phase : ['turns', 'talk'].includes(S.phase) && r.question && S.me.in ? 'odd' : '';
+  const kind = maf ? S.phase : r.kind !== 'odd' ? (r.void ? '' : r.kind + S.phase) : ['turns', 'talk'].includes(S.phase) && r.question && S.me.in ? 'odd' : '';
   const key = maf ? `${r.id}${S.phase}${r.day}` : `${r.id}${kind}`;
   if (played === key || !cinema[kind]) return;
   played = key;
-  if (!Prefs.ui.splash && !['roles', 'odd'].includes(kind)) return;
+  if (!Prefs.ui.splash && !['roles', 'odd', 'spyroles'].includes(kind)) return;
   const c = cinema[kind]();
   if (!c) return;
   show(...c);
   // المؤثر يأتي مع لحظة الكشف في المشهد، لا مع بدايته
-  if (c[3]) setTimeout(() => Sfx.play(c[3]), c[3] === 'boom' ? 1450 : kind === 'out' ? 3000 : 700);
+  if (c[3]) setTimeout(() => $('#splash').hidden || Sfx.play(c[3]), c[3] === 'boom' ? 1450 : kind === 'out' ? 3000 : 700);
 }
 
 dialogs.role = () => {
@@ -116,7 +116,7 @@ dialogs.rules = () => (S.mode === 'mafia' ? `<h2>قوانين المافيا</h2
   <h3>الدورة</h3><p>ليل، ثم صباح يُعلن فيه من مات، ثم نقاش، ثم تصويت. صاحب أكثر الأصوات يقول كلمته الأخيرة ويخرج، والتعادل لا يُخرج أحدًا.</p>
   <h3>الكلام</h3><p>في الليل تتكلم المافيا وحدها. في النقاش يتكلم الأحياء. وقت التصويت صمت. من مات يسمع الكل ولا يسمعه إلا الأموات.</p>
   <h3>الفوز</h3><p>المدينة تفوز إذا خرجت كل المافيا. المافيا تفوز إذا صار عددها مثل عدد الباقين.</p></div>`
-  : `<h2>قوانين مين الدخيل</h2><div class="stack rules"><p>الكل يصله نفس السؤال، وواحد يصله سؤال قريب منه ولا يعرف أنه الدخيل.</p>
+  : S.mode !== 'odd' ? partyRules() : `<h2>قوانين مين الدخيل</h2><div class="stack rules"><p>الكل يصله نفس السؤال، وواحد يصله سؤال قريب منه ولا يعرف أنه الدخيل.</p>
   <h3>الكلام</h3><p>وقت الكتابة صمت حتى لا يقول أحد سؤاله. بعدها كل واحد يشرح جوابه في دوره، ثم يُفتح النقاش للكل، ثم صمت وقت التصويت.</p>
   <h3>النقاط</h3><p>من صوّت على الدخيل يأخذ نقطة. وإن لم يكن الدخيل وحده صاحب أكثر الأصوات أخذ نقطتين.</p></div>`);
 
@@ -126,7 +126,7 @@ const SKULL = '<i class="cross"></i>';
 /** لوحة اللاعبين. act: ما يفعله الضغط، can: من يُضغط، on: المختار. */
 function tiles({ act = 'person', can = () => true, on = '', tags = {} } = {}) {
   const r = S.round;
-  return `<section class="tiles">${S.players.filter((p) => p.in).sort((a, b) => b.alive - a.alive || a.num - b.num).map((p) => {
+  return `<section class="tiles">${S.players.filter((p) => p.in).map((p) => ({ ...p, alive: p.alive !== false })).sort((a, b) => b.alive - a.alive || a.num - b.num).map((p) => {
     const free = can(p);
     const note = !p.alive ? 'خارج اللعبة' : !p.on ? 'غير متصل' : p.afk ? 'AFK' : S.turn === p.id ? 'يتكلم الآن' : '';
     const from = tags[p.id] || [];
@@ -183,7 +183,7 @@ const mafiaScreens = {
     const { win, cast } = S.round;
     return `<section class="q end"><p class="sub">انتهت بعد ${S.round.day === 1 ? 'ليلة واحدة' : S.round.day === 2 ? 'ليلتين' : `${S.round.day} ليالٍ`}</p><h2 class="win r-${win === 'mafia' ? 'mafia' : 'citizen'}">${win === 'mafia' ? 'فازت المافيا' : 'فازت المدينة'}</h2>
       <ul class="cast">${[...cast].sort((a, b) => (b.role === 'mafia') - (a.role === 'mafia')).map((c) => { const p = who(c.id, c.name); return `<li class="r-${c.role}${c.alive ? '' : ' out'}"><span class="face">${face(p)}</span><span>${nameTag(p)}<small>${icon(c.role)}${ROLES[c.role]}</small></span>${p.gone ? '' : `<em>${p.score}</em>`}</li>`; }).join('')}</ul>
-      ${S.me.host ? `<div class="acts">${btn('start', null, 'لعبة جديدة بنفس اللاعبين', 'solid')}${btn('lobby', null, 'غيّر اللعبة أو الإعدادات', 'ghost')}</div>` : '<p class="sub">بانتظار المضيف للعبة جديدة.</p>'}</section>`;
+      </section>${nextGame()}`;
   }
 };
 /** صاحب الدور في الكلام، مشتركة بين اللعبتين. */

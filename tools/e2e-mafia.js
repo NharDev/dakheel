@@ -36,6 +36,7 @@ open(out, async ({ page, ok, wait, errors }) => {
       leak = []; miss = [];
       P.forEach((l, i) => P.forEach((s, j) => { if (i === j) return; const h = got[i].includes(ids[j]); if (h && !want(j, i)) leak.push(`${s.name}>${l.name}`); if (!h && want(j, i)) miss.push(`${s.name}>${l.name}`); }));
     } while (!leak.length && (Date.now() - t < 3500 || (miss.length && Date.now() - t < 15000)));
+    if (miss.length) for (const m of miss) { const [s, l] = m.split('>').map((n) => P.find((p) => p.name === n)); console.log('     تشخيص', m, 'مسموح:', await s.ev(`return S.me.to.includes('${ids[P.indexOf(l)]}')`), 'يرسل:', await s.ev(`return (Voice.stats().out.find(x=>x[0]==='${ids[P.indexOf(l)]}')||[])[1]`), 'يستقبل:', JSON.stringify(await l.ev('return Voice.stats().gets'))); }
     ok(label, !leak.length && !miss.length, `${leak.length ? `تسرّب: ${leak.join(' ')}` : ''} ${miss.length ? `لم يصل: ${miss.join(' ')}` : `${((Date.now() - t) / 1000).toFixed(1)}ث`}`);
   };
   await heard('البداية: الكل يسمع الكل', () => true);
@@ -108,7 +109,7 @@ open(out, async ({ page, ok, wait, errors }) => {
   ok('القناص أنهى اللعبة وفازت المدينة', await a.until('S.phase==="end"&&S.round.win==="town"', 24000));
   await wait(2500); await a.shot('m13-win'); await wait(3200); await a.shot('m13-end'); await phone.shot('m13-end-phone');
   await heard('النهاية: الكل يسمع الكل', () => true);
-  await a.ev(`document.querySelector('[data-act=start]').click()`);
+  await a.ev(`document.querySelector('.nextup [data-m=mafia]').click()`);
   ok('لعبة ثانية مباشرة', await phone.until('S.phase==="roles"&&S.me.alive'));
   ok('بلا أخطاء في المتصفحات', !errors.length, errors.join('\n').slice(0, 800));
 });
