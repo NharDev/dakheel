@@ -46,7 +46,7 @@ function origin(req) {
 
 const server = http.createServer((req, res) => {
   if (req.method === 'POST' && req.url === '/_handoff') return move.receive(req, res, unpark);
-  if (req.method === 'POST' && req.url === '/_heir') return move.heirs(req, res);
+  if (req.method === 'POST' && req.url === '/_heir') return move.heirs(req, res, soon);
   if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, TYPES['.txt'], 'Method Not Allowed');
   let url;
   try { url = decodeURIComponent(req.url.split('?')[0]); } catch { return send(res, 400, TYPES['.txt'], 'Bad Request'); }
@@ -129,7 +129,7 @@ function attach(ws, room, player, keep) {
   map.set(player.id, ws);
   ws.room = room;
   ws.player = player;
-  tell(ws, 'joined', { code: room.code, token: player.token, build: BUILD });
+  tell(ws, 'joined', { code: room.code, token: player.token, build: BUILD, boot: move.BOOT, soon: Date.now() < move.heir });
   tell(ws, 'history', game.history(room, player));
   flush(room, true);
 }
@@ -186,6 +186,8 @@ function unpark() {
   parked.clear();
   for (const x of list) if (x.ws.readyState === 1) { try { onMessage(x.ws, x.raw, x.at); } catch (e) { console.error('unpark', e); } }
 }
+/** ننبّه المتصفحات قبل التبديل: لحظته يقطع Render الاتصالات القديمة، وقد لا تصل إشارة الإغلاق إلا بعد 10 ثوانٍ. */
+const soon = () => wss.clients.forEach((c) => tell(c, 'soon', {}));
 const closeAll = () => wss.clients.forEach((c) => c.close(4001));
 
 function onAdmin(ws, type, d) {

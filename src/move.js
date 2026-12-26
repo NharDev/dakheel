@@ -105,7 +105,7 @@ function signed(req, res, then) {
     then(body, from, say);
   });
 }
-api.heirs = (req, res) => signed(req, res, (body, from, say) => { api.heir = Date.now() + 5 * 60_000; say(200); });
+api.heirs = (req, res, soon) => signed(req, res, (body, from, say) => { api.heir = Date.now() + 5 * 60_000; say(200); soon(); });
 api.receive = (req, res, done) => signed(req, res, (body, from, say) => {
   try { unpack(body); } catch (e) { console.error('handoff', e); return say(500); }
   if (!api.from || from === api.from) api.peer = 0;

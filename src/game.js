@@ -656,7 +656,8 @@ const playerActs = {
 const RESUME_MS = 12_000;
 const FREE = ['chat', 'mic', 'here', 'react', 'sound', 'inkall', 'style', 'skip']; // ما يُسمح به أثناء الانتظار
 function freeze(room, at) {
-  const ids = room.players.filter((p) => p.connected).map((p) => p.id);
+  // ومن انتقل قبل الروم بلحظات عائد أيضًا
+  const ids = room.players.filter((p) => p.connected || (p.goneAt && at - p.goneAt < 5000)).map((p) => p.id);
   if (idle(room) || !room.round || !ids.length) { room.pause = null; return; }
   room.pause = { at: room.pause ? room.pause.at : at, until: now() + RESUME_MS, ids };
 }

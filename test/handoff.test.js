@@ -85,7 +85,9 @@ test('روم مفتوح: ينتقل بسرعة ومرة واحدة', { timeout: 
   await w.run();
   const a = await w.join('create', { mode: 'quip' });
   const { v } = await until(msg(a, 'joined'), 3000);
-  w.cut(await w.run());
+  const next = await w.run();
+  assert.ok(await until(msg(a, 'soon'), 2000), 'لم يصل التنبيه قبل التبديل');
+  w.cut(next);
   const r = await until(() => a.closed, 4000);
   assert.ok(r, 'النسخة القديمة تأخرت بالتسليم');
   assert.equal(r.v, 4001);

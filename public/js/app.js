@@ -17,6 +17,7 @@ let selfTalking = false;
 let retry = 0;
 let waiting = null; // { code } على الباب بانتظار المضيف
 let beatAt = 0;
+let bootId = ''; // أي نسخة من السيرفر نحن متصلون بها
 let dialAt = 0; // متى بدأ الاتصال الحالي
 let arriving = false; // شاشة «نرجّعك إلى الروم» ظاهرة
 let editing = ''; // رقم الجولة التي يعدّل فيها جوابه
@@ -104,6 +105,7 @@ function arrive(title, text) {
 
 /** السيرفر سلّم الروم لنسخة جديدة: ننتظرها، ثم نعيد فتح الصفحة إن تغيّرت الواجهة أو نتصل فقط إن لم تتغير. */
 async function comeBack() {
+  clearTimeout(redial);
   const of = session;
   if (!S && session) arrive('نحدّث اللعبة', 'ثوانٍ ونرجّعك إلى نفس المكان.');
   document.body.classList.add('offline', 'updating');
@@ -115,6 +117,22 @@ async function comeBack() {
   }
   if (waiting) { const { code } = waiting; waiting = null; document.body.classList.remove('offline', 'updating'); enter('join', { code, name: store.get('name'), ...myCard() }); return; }
   rejoin();
+}
+/** أخبرنا السيرفر أن نسخة جديدة قادمة: نراقب الرابط، وننتقل لحظة تبدّله دون انتظار انقطاع الاتصال. */
+let spying = false;
+async function watchMove() {
+  if (spying) return;
+  spying = true;
+  const was = bootId;
+  for (const end = Date.now() + 120_000; Date.now() < end && session && bootId === was;) {
+    const b = await fetch('/_boot', { cache: 'no-store', signal: AbortSignal.timeout?.(4000) }).then((r) => r.json()).catch(() => null);
+    if (b && b.boot && b.boot !== was) {
+      if (session && bootId === was && !document.body.classList.contains('updating')) { if (ws) { ws.onclose = ws.onmessage = ws.onopen = null; ws.close(); } comeBack(); }
+      break;
+    }
+    await new Promise((r) => setTimeout(r, 350 + Math.random() * 150));
+  }
+  spying = false;
 }
 /** يعيد فتح الصفحة على النسخة الجديدة ويحفظ أين كان. مرة واحدة لكل نسخة، حتى لا تدور الصفحة إن بقي ملف قديم. */
 function refresh(build) {
@@ -199,8 +217,10 @@ const on = {
   beat() { beatAt = 0; },
   waiting(d) { waiting = d; home(); },
   refused(d) { const { code } = waiting || {}; waiting = null; home(code); toast(d.text); },
+  soon: () => watchMove(),
   joined(d) {
     waiting = null;
+    bootId = d.boot;
     session = { code: d.code, token: d.token };
     document.body.classList.remove('offline', 'updating');
     if (d.build !== CATALOG.BUILD && refresh(d.build)) return;
@@ -211,6 +231,7 @@ const on = {
     if (wantMic) say('mic', { on: true });
     Easel.forget();
     Voice.rejoin();
+    if (d.soon) watchMove();
   },
   state(s) {
     const first = !S;
@@ -232,7 +253,7 @@ const on = {
   react: (d) => flyMeme(d),
   rtc: (d) => Voice.onsignal(d),
   peer_reset: (d) => { Voice.reset(d.id); if (S) Voice.sync(S); },
-  note(d) { if (d.moving && !S) arrive('الموقع يتحدّث الآن', 'تدخل الروم خلال ثوانٍ.'); else toast(d.text); },
+  note(d) { if (!d.moving) toast(d.text); else if (!S) arrive('الموقع يتحدّث الآن', 'تدخل الروم خلال ثوانٍ.'); },
   fail(d) {
     toast(d.text);
     if (S) { $('#play')._html = null; render(); }
