@@ -185,7 +185,7 @@ function partySetup() {
   if (!S.me.host) return `<p class="sum">${list.map(([k, l]) => `${partyLabel(k)[0]}: ${partyLabel(k)[1](o[k] ?? l[0])}`).join('، ')}.</p>`;
   return `<div class="setup"><div class="pair2">${list.map(([k, l]) => seg(partyLabel(k)[0], `o-${k}`, l.map((v) => [v, partyLabel(k)[1](v)]), o[k], `data-opt="${k}"`)).join('')}</div>${CATALOG.FLAGS[S.mode].map((k) => `<label class="check"><input type="checkbox" data-opt="${k}" data-k="o${k}"${o[k] ? ' checked' : ''}> ${FLAG_TEXT[S.mode][k]}</label>`).join('')}</div>`;
 }
-const partyLabel = (k) => (k === 'rounds' && S.mode === 'taboo' ? ['كم مرة يشرح كل لاعب', (n) => n] : k === 'rounds' && S.mode === 'draw' ? ['كم مرة يرسم كل لاعب', (n) => n] : k === 'act' && S.mode === 'draw' ? ['وقت الرسم', (n) => `${n} ث`] : k === 'vote' && S.mode === 'stop' ? ['وقت المراجعة', (n) => `${n} ث`] : LABEL[k]);
+const partyLabel = (k) => (k === 'rounds' && S.mode === 'taboo' ? ['كم مرة يشرح كل لاعب', (n) => n] : k === 'rounds' && S.mode === 'draw' ? ['كم مرة يرسم كل لاعب', (n) => n] : k === 'act' && ['draw', 'phone'].includes(S.mode) ? ['وقت الرسم', (n) => `${n} ث`] : k === 'act' && S.mode === 'bomb' ? ['أطول وقت قبل الانفجار', (n) => `${n} ث`] : k === 'write' && S.mode === 'story' ? ['وقت كل كتابة', (n) => `${n} ث`] : k === 'write' && S.mode === 'cards' ? ['وقت اختيار البطاقة', (n) => `${n} ث`] : k === 'vote' && S.mode === 'stop' ? ['وقت المراجعة', (n) => `${n} ث`] : LABEL[k]);
 
 const RULES = {
   draw: ['ارسم وخمّن', ['كل دور فيه رسام تصله كلمة يرسمها، والباقون يكتبون تخمينهم.', 'أول من يعرفها يأخذ ثلاث نقاط، والثاني نقطتين، والباقي نقطة. والرسام يأخذ نقطة عن كل من عرفها.', 'ممنوع كتابة الكلمة أو حروفها في الرسمة.'], 'الكل يتكلم ما عدا الرسام ومن عرف الكلمة، حتى لا يفضحها.'],

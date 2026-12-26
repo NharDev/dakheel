@@ -1,4 +1,4 @@
-/* global S, $, esc, btn, icon, say, toast, on, acts, forms, dialogs, store, paint, bar, Board, Sfx, MODES, MODE_ICON, memesOpen, openDialog, face, homeFace, byId */
+/* global S, $, esc, btn, icon, say, toast, on, acts, forms, dialogs, store, paint, bar, Board, Sfx, MODES, MODE_ICON, memesOpen, openDialog, face, homeFace, byId, editing */
 /** الساوند بورد، وصور GIF، ولوحة الرسم، ومستوى اللاعب. */
 
 // ------------------------------------------------------------------ الساوند بورد
@@ -93,7 +93,9 @@ const Easel = (() => {
   let live = null; // الخط الذي أرسمه الآن: { x, y, p }
   const el = () => $('#easel');
   const cx = () => $('canvas', el()).getContext('2d');
-  const mineNow = () => !!S && S.phase === 'act' && S.mode === 'draw' && S.round.star === S.me.id;
+  /** في «تلفون خربان» كل واحد يرسم لوحته وحده، ولا يراها أحد حتى القراءة. */
+  const solo = () => S.mode === 'phone' && S.phase === 'write' && S.me.task === 'draw' && (!S.me.answer || editing === S.round.id);
+  const mineNow = () => !!S && (solo() || (S.phase === 'act' && S.mode === 'draw' && S.round.star === S.me.id));
   function line(s) {
     const g = cx();
     g.strokeStyle = INKS[s.c]; g.lineWidth = s.w; g.lineCap = g.lineJoin = 'round';
@@ -153,8 +155,10 @@ const Easel = (() => {
   return {
     /** عاد الاتصال: قد يكون فاتنا جزء من الرسمة. */
     forget() { round = ''; },
+    /** يرسل ما بقي من الخط الأخير قبل أن تنتقل الرسمة. */
+    done: () => flush(),
     sync() {
-      const show = !!S && S.mode === 'draw' && !!S.round && ['act', 'result'].includes(S.phase) && !S.round.void;
+      const show = !!S && !!S.round && (solo() || (S.mode === 'draw' && ['act', 'result'].includes(S.phase) && !S.round.void));
       el().hidden = !show;
       if (!show) { round = ''; live = null; return; }
       if (!$('canvas', el())) {

@@ -77,10 +77,10 @@ on.admin = (d) => {
   store.set('admin', Admin.key);
   if (Admin.fresh) { Admin.fresh = false; toast('صار هذا الجهاز جهاز الأدمن.'); acts.admin(); }
 };
-on.admin_list = (d) => { Object.assign(Admin, d); if ($('#admlist')) $('#admlist').innerHTML = adminList(); };
-on.admin_ok = (d) => toast(d.text);
-acts.admin = () => { Admin.at = null; openDialog('admin'); if (wsReady()) say('admin_list'); else connect(() => say('admin_list')); };
-setInterval(() => { if ($('#admlist') && $('#dlg').open) { if (wsReady()) say('admin_list'); } }, 2500);
+on.admin_list = (d) => { Object.assign(Admin, d); if ($('#cplist')) $('#cplist').innerHTML = cpList(); if ($('#dlg').open && $('#dlg').dataset.kind === 'cp' && !$('#cplist')) openDialog('cp'); if ($('#admlist')) $('#admlist').innerHTML = adminList(); };
+on.admin_ok = (d) => { if (!$('#cplist')) toast(d.text); };
+acts.admin = () => { Admin.cp = false; Admin.at = null; openDialog('admin'); if (wsReady()) say('admin_list'); else connect(() => say('admin_list')); };
+setInterval(() => { if ($('#admlist,#cplist') && $('#dlg').open) { if (wsReady()) say('admin_list'); } }, 2500);
 const admRoom = () => Admin.at && Admin.rooms.find((r) => r.code === Admin.at.code);
 
 function adminList() {
@@ -105,7 +105,7 @@ dialogs.admperson = () => {
     ${styler(p, 'admin')}
     <label class="check"><input type="checkbox" name="lock"${p.locked ? ' checked' : ''}> ثبّت الشكل فلا يقدر يغيّره</label>
     <button class="solid wide">طبّق عند الجميع</button></form>
-    <div class="acts">${p.host ? '' : btn('admdo', null, 'اجعله المضيف', 'ghost', 'data-op="host"')}${btn('admdo', null, 'أخرجه', 'no', 'data-op="kick"')}${btn('admin', null, 'ارجع', 'ghost')}</div>`;
+    <div class="acts">${p.host ? '' : btn('admdo', null, 'اجعله المضيف', 'ghost', 'data-op="host"')}${btn('admdo', null, 'أخرجه', 'no', 'data-op="kick"')}${btn(Admin.cp ? 'cp' : 'admin', null, 'ارجع', 'ghost')}</div>`;
 };
 dialogs.admroom = () => {
   const r = admRoom();
@@ -114,10 +114,42 @@ dialogs.admroom = () => {
     <form data-form="admsay" class="inline"><input name="text" required maxlength="160" placeholder="إعلان لهذا الروم" aria-label="إعلان"><button class="ghost">أرسل</button></form>
     <div class="acts">${btn('admdo', null, 'أغلق الروم', 'no', 'data-op="close"')}${btn('admin', null, 'ارجع', 'ghost')}</div>`;
 };
-acts.admdo = (d) => { adminDo(d.op); acts.admin(); };
+acts.admdo = (d) => { adminDo(d.op); admBack(); };
 acts.admrestart = () => { adminDo('restart'); close(); };
-forms.admedit = (f) => { adminDo('edit', { name: f.name, title: f.title, lock: !!f.lock, ...stData() }); acts.admin(); };
+forms.admedit = (f) => { adminDo('edit', { name: f.name, title: f.title, lock: !!f.lock, ...stData() }); admBack(); };
 forms.admsay = (f, form) => { adminDo('say', { ...f, code: Admin.at && Admin.at.code }); form.reset(); };
+
+// ------------------------------------------------------------------ لوحة P: التحكم بالروم الذي أنا فيه
+
+const admBack = () => (Admin.cp && S ? acts.cp() : acts.admin());
+acts.cp = () => { Admin.cp = true; Admin.at = { code: S.code }; openDialog('cp'); say('admin_list'); };
+const cpRoom = () => Admin.rooms.find((r) => S && r.code === S.code);
+const power = (p, k, l) => `<label class="check"><input type="checkbox" data-free="${k}" data-id="${p.id}"${p.free[k] ? ' checked' : ''}> ${l}</label>`;
+function cpList() {
+  const r = cpRoom();
+  if (!r) return '<p class="none">لحظات...</p>';
+  const me = r.players.find((p) => p.id === S.me.id);
+  return `${me ? `<div class="powers">${power(me, 'talk', 'أتكلم في أي وقت، ويسمعني الكل')}${power(me, 'chat', 'أكتب في المحادثة في أي وقت')}</div>` : ''}
+    <div>${r.players.map((p) => `<div class="cprow"><button type="button" class="row${p.on ? '' : ' away'}" data-act="cpedit" data-id="${p.id}"><span class="face">${face(p)}</span><span class="nm"><b${p.color ? ` style="color:${p.color}"` : ''}>${esc(p.name)}</b><small>${[p.id === S.me.id ? 'أنت' : '', p.host ? 'المضيف' : '', p.on ? '' : 'غير متصل'].filter(Boolean).join('، ')}</small></span></button>
+      <button type="button" data-act="cpedit" data-id="${p.id}">الاسم والصورة</button>${p.id === S.me.id ? '' : `<button type="button" data-act="cpmute" data-id="${p.id}" data-v="${p.silenced ? '' : 1}" aria-pressed="${p.silenced}">${p.silenced ? 'ألغِ الكتم' : 'اكتم'}</button>`}</div>`).join('')}</div>`;
+}
+dialogs.cp = () => `<h2>التحكم بالروم</h2><p>يفتح ويغلق بزر <kbd>P</kbd>، على هذا الجهاز فقط.</p><div class="stack"><div id="cplist" class="stack">${cpList()}</div>
+  ${['lobby', 'end'].includes(S.phase) ? '' : btn('cpskip', 'next', 'تخطَّ هذه المرحلة', 'ghost wide')}
+  <form data-form="admsay" class="inline"><input name="text" required maxlength="160" placeholder="إعلان يظهر لكل من في الروم" aria-label="إعلان"><button class="ghost">أرسل</button></form>${btn('admin', null, 'كل الغرف', 'link')}</div>`;
+acts.cpedit = (d) => { Admin.at = { code: S.code, id: d.id }; openDialog('admperson'); };
+acts.cpmute = (d) => adminDo('mute', { id: d.id, on: !!d.v });
+acts.cpskip = () => { adminDo('skip'); close(); };
+document.addEventListener('change', ({ target: e }) => {
+  if (!e.dataset.free) return;
+  const set = Object.fromEntries([...document.querySelectorAll('[data-free]')].map((x) => [x.dataset.free, x.checked]));
+  adminDo('free', { id: e.dataset.id, ...set });
+});
+addEventListener('keydown', (e) => {
+  if (e.code !== 'KeyP' || e.repeat || e.ctrlKey || e.metaKey || e.altKey || !S || !Admin.ok) return;
+  if (e.target.matches('input:not([type=checkbox],[type=radio],[type=range]),textarea,select,[contenteditable]')) return;
+  e.preventDefault();
+  if ($('#dlg').open && $('#dlg').dataset.kind === 'cp') close(); else acts.cp();
+});
 
 splash.announce = (d) => show(`<p>إعلان من الإدارة</p><b>${esc(d.text)}</b>`, 'result', 6000);
 

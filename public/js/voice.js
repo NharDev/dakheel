@@ -424,6 +424,7 @@ const Sfx = (() => {
     act() { [392, 523, 659].forEach((f, i) => tone(f, i * 0.09, 0.16, 0.12, 'square')); },
     guess() { tone(196, 0, 0.5, 0.18, 'triangle'); tone(185, 0.45, 0.8, 0.18, 'triangle'); },
     hit() { tone(784, 0, 0.12, 0.13); tone(1175, 0.09, 0.3, 0.13); },
+    toss() { tone(500, 0, 0.22, 0.14, 'triangle', 1400); },
     skip() { tone(400, 0, 0.14, 0.1, 'sine', 240); },
     burn() { tone(130, 0, 0.55, 0.2, 'sawtooth', 110); tone(98, 0, 0.55, 0.16, 'square'); },
     hurry() { for (let i = 0; i < 4; i++) tone(988, i * 0.11, 0.08, 0.13, 'square'); },

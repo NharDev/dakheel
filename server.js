@@ -58,6 +58,8 @@ const server = http.createServer((req, res) => {
     if (!p || !p.pic) return send(res, 404, TYPES['.txt'], 'غير موجود');
     return send(res, 200, p.pic.type, p.pic.data, { 'Cache-Control': 'private, max-age=86400' });
   }
+  const sketch = /^\/d\/([A-Z0-9]{5})\/([a-f0-9]{8})\.svg$/.exec(url);
+  if (sketch) { const body = game.art(sketch[1], sketch[2]); return body ? send(res, 200, TYPES['.svg'], body, { 'Cache-Control': 'private, max-age=86400' }) : send(res, 404, TYPES['.txt'], 'غير موجود'); }
   if (url === '/js/catalog.js') return send(res, 200, TYPES['.js'], CATALOG, fresh(req, BUILD));
   if (url === '/robots.txt') return send(res, 200, TYPES['.txt'], `User-agent: *\nDisallow: /s/\nSitemap: ${origin(req)}/sitemap.xml\n`);
   if (url === '/sitemap.xml') return send(res, 200, TYPES['.xml'], `<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>${origin(req)}/</loc></url></urlset>`);

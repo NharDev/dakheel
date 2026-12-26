@@ -239,3 +239,26 @@ dialog[data-kind=guide]{width:min(860px,calc(100vw/var(--zoom) - 24px))}
 }
 
 .nextup .modes{grid-template-columns:repeat(auto-fit,minmax(138px,1fr))}@media(min-width:621px){.nextup .modes{grid-template-columns:repeat(5,1fr)}.nextup .mode small{display:none}}
+
+/* ------------------------------------------------------------------ القصص والرسم والبطاقات والقنبلة */
+.m-story{--mc:var(--lawyer)}.m-phone{--mc:var(--tracker)}.m-whose{--mc:var(--medium)}.m-cards{--mc:var(--mayor)}.m-bomb{--mc:var(--killer)}
+.steps{display:flex;gap:6px}.steps i{width:22px;height:6px;border-radius:3px;background:var(--track)}.steps .past{background:var(--soft)}.steps .here1{background:var(--ink)}
+.prev{display:grid;gap:8px;justify-items:center;width:min(560px,100%)}.prev small{color:var(--soft)}.prev p{width:100%;padding:12px 20px;border-radius:16px;background:var(--raise);font-size:20px;font-weight:500;line-height:1.65;overflow-wrap:anywhere}
+.sketch{display:block;width:100%;height:auto;max-width:520px;border-radius:14px;background:#fff}
+.taleform{width:min(560px,100%);display:grid;gap:10px;margin:0}.taleform textarea{font-size:19px;line-height:1.6;padding:14px 18px;resize:none;border-radius:16px}.taleform button{min-height:52px}
+.tale{list-style:none;display:grid;gap:12px;width:min(600px,100%);margin:0;padding:0;text-align:start}.tale li{display:grid;grid-template-columns:42px minmax(0,1fr);gap:12px;align-items:start}.tale .face{width:42px;height:42px}.tale small{color:var(--soft)}.tale p{font-size:19px;line-height:1.65;overflow-wrap:anywhere}
+.readq .tale li:last-child{animation:rise .45s both ease-out}.readq .tale li:last-child p{font-size:25px;font-weight:600}
+.books{width:min(1000px,100%);display:grid;grid-template-columns:repeat(auto-fit,minmax(min(290px,100%),1fr));gap:12px;align-items:start}.book{display:flex;flex-direction:column;align-items:stretch;gap:8px;line-height:1.6;white-space:normal}.book b{color:var(--soft);font-size:14px;font-weight:500}.book.picked{box-shadow:inset 0 0 0 3px var(--ink)}
+.tales{width:min(760px,100%);display:grid;gap:12px}.tales .q.best{box-shadow:inset 0 0 0 3px var(--warn)}.tales h3{margin:0;font-size:20px}.tales header small{color:var(--soft)}
+.said1{margin:0;padding:14px 26px;border-radius:18px;background:var(--raise);font-size:clamp(21px,2.8vw,29px);font-weight:600;line-height:1.55;overflow-wrap:anywhere}.big1{--face:112px}.burnt{filter:grayscale(1) brightness(.6)}
+.hand{width:min(860px,100%);display:grid;grid-template-columns:repeat(3,1fr);gap:10px}.hand button{min-height:120px;padding:14px;border-radius:16px;background:#f6f3ea;color:#1a1a1a;font-size:18px;font-weight:600;line-height:1.5;white-space:normal;transition:translate .12s}.hand button:hover{background:#fff;translate:0 -4px}.hand [aria-pressed=true]{background:var(--mayor);color:#1a1a1a}
+.bomb1{display:flex;align-items:center;gap:14px}.bomb1 .halo{--face:92px}.bomb1>.ico{width:74px;height:74px;color:var(--killer);animation:shake .5s infinite}@keyframes shake{25%{rotate:7deg}75%{rotate:-7deg}}.mybomb{box-shadow:inset 0 0 0 4px var(--killer)}
+.v-free{color:var(--ink)}.v-free i{background:var(--go)}
+@media(max-width:760px){.hand{grid-template-columns:1fr 1fr}.hand button{min-height:96px;font-size:16.5px}.readq .tale li:last-child p{font-size:21px}}
+@media(min-width:1250px){[data-mode=phone][data-phase=write] #scene:has(#easel:not([hidden])){display:grid;grid-template-columns:minmax(0,1.6fr) minmax(300px,1fr);align-content:center;align-items:start}[data-mode=phone][data-phase=write] #scene:has(#easel:not([hidden])) #seats{grid-column:1/-1}}
+@media(prefers-reduced-motion:reduce){.bomb1>.ico{animation:none}}
+
+/* ------------------------------------------------------------------ لوحة P */
+.powers{display:grid;gap:4px;padding:12px 18px;border-radius:16px;background:var(--raise)}.cprow{display:flex;align-items:center;gap:6px;flex-wrap:wrap}.cprow .row{min-width:150px}.cprow>button:not(.row){min-height:36px;padding:4px 12px;font-size:14px}kbd{padding:1px 8px;border-radius:6px;background:var(--hover);font:inherit;font-size:13px}
+.card mark{background:none;color:var(--mayor)}[data-mode=cards] .card.quip:disabled{opacity:1}
+@media(max-width:1249px){[data-mode=phone][data-phase=write] #scene{display:flex;flex-direction:column}[data-mode=phone][data-phase=write] #easel{order:1}[data-mode=phone][data-phase=write] #seats{order:2}}

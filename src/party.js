@@ -5,9 +5,10 @@
  * كل واحدة تستعمل المراحل نفسها، وما يخفى عن لاعب لا يخرج إلا من view و mine.
  */
 const crypto = require('crypto');
+const makeMore = require('./more');
 const { QUIPS, WHOS, TABOO, SPY, DRAW, FIBS, STOP, RATHER } = require('./packs');
 
-const KINDS = ['quip', 'who', 'taboo', 'spy', 'draw', 'fib', 'stop', 'rather'];
+const KINDS = ['quip', 'who', 'taboo', 'spy', 'draw', 'fib', 'stop', 'rather', ...makeMore.KINDS];
 const QUEUED = ['taboo', 'draw']; // كل دور فيها للاعب واحد، والأدوار في طابور
 const HURRY_MS = 12_000;
 const INK_MAX = 60_000;
@@ -37,7 +38,10 @@ module.exports = ({ emit, byId, present, setPhase, log, startTurns, err, OK, fx 
     room.used.push(key(i));
     return list[i];
   }
+  const tally = (r) => { const n = new Map(); for (const v of r.votes.values()) n.set(v, (n.get(v) || 0) + 1); return n; };
   function give(room, id, n) { const p = byId(room, id); if (p) { p.score += n; room.round.points[id] = (room.round.points[id] || 0) + n; } }
+
+  const more = makeMore({ MIN, RESULT_MS, plain, byId, present, setPhase, err, OK, fx, give, draw, any, shuffle, uid, cancel, onOf, tally });
 
   function start(room, list) {
     room.queue = [];
@@ -61,7 +65,8 @@ module.exports = ({ emit, byId, present, setPhase, log, startTurns, err, OK, fx 
     }
     if (!again) room.no += 1;
     const r = room.round = { id: uid(), kind: room.mode, ids, names: new Map(list.map((p) => [p.id, p.name])), answers: new Map(), votes: new Map(), ready: new Set(), order: [], points: {}, void: '' };
-    if (room.mode === 'quip') {
+    if (more.is(room.mode)) more.begin(room, r);
+    else if (room.mode === 'quip') {
       r.prompt = draw(room, QUIPS).replace('{p}', any(list).name);
       setPhase(room, 'write', room.opts.write * 1000);
     } else if (room.mode === 'who') {
@@ -112,7 +117,6 @@ module.exports = ({ emit, byId, present, setPhase, log, startTurns, err, OK, fx 
     return begin(room);
   }
 
-  const tally = (r) => { const n = new Map(); for (const v of r.votes.values()) n.set(v, (n.get(v) || 0) + 1); return n; };
   function count(room) {
     const r = room.round;
     const n = tally(r);
@@ -149,6 +153,7 @@ module.exports = ({ emit, byId, present, setPhase, log, startTurns, err, OK, fx 
   function settle(room, force) {
     const r = room.round;
     if (!r) return false;
+    if (more.is(r.kind)) return more.settle(room, force);
     const on = onOf(room);
     const { phase } = room;
     if (phase === 'roles') { if (force) startTurns(room, shuffle([...r.ids])); return !!force; }
@@ -194,6 +199,7 @@ module.exports = ({ emit, byId, present, setPhase, log, startTurns, err, OK, fx 
   function vote(room, p, d) {
     const r = room.round;
     if (room.phase !== 'vote' || !r.ids.includes(p.id) || typeof d.id !== 'string') return null;
+    if (more.is(r.kind)) return more.vote(room, p, d);
     if (r.kind === 'quip') { const id = r.order[d.id]; if (!/^\d+$/.test(d.id) || !id || id === p.id) return null; }
     else if (r.kind === 'rather') { if (!['a', 'b'].includes(d.id)) return null; }
     else if (r.kind === 'fib') { if (!/^\d+$/.test(d.id) || !r.list[d.id] || r.list[d.id].by.includes(p.id)) return null; }
@@ -228,18 +234,18 @@ module.exports = ({ emit, byId, present, setPhase, log, startTurns, err, OK, fx 
   const badFib = (room, text) => (plain(text) === plain(room.round.truth) ? 'هذا هو الجواب الصحيح! اكتب كذبة بدله.' : '');
   /** خطوط الرسام تصل للكل كما هي، وتُحفظ لمن يعيد فتح صفحته. s: خط، u: تراجع، c: مسح. */
   function ink(room, p, d) {
-    const r = room.round;
-    if (r.star !== p.id) return null;
+    const r = room.mode === 'phone' ? more.pad(room, p) : room.round;
+    if (!r || (r === room.round && r.star !== p.id)) return null;
     if (d.k === 'c') { r.ink = []; r.size = 0; }
     else if (d.k === 'u') { const last = r.ink.length && r.ink[r.ink.length - 1].n; r.ink = r.ink.filter((x) => x.n !== last); r.size = r.ink.reduce((n, x) => n + x.p.length, 0); }
-    else if (d.k !== 's' || !Number.isInteger(d.n) || !Number.isInteger(d.c) || d.c < 0 || d.c > 11 || !(d.w >= 1 && d.w <= 60) || !Array.isArray(d.p) || d.p.length % 2 || d.p.length > 300 || r.size > INK_MAX || !d.p.every((x) => Number.isInteger(x) && x >= -50 && x <= 1050)) return null;
+    else if (d.k !== 's' || !Number.isInteger(d.n) || !Number.isInteger(d.c) || d.c < 0 || d.c > 11 || !(d.w >= 1 && d.w <= 60) || !Array.isArray(d.p) || d.p.length % 2 || d.p.length > 300 || r.size > (r.max || INK_MAX) || !d.p.every((x) => Number.isInteger(x) && x >= -50 && x <= 1050)) return null;
     const x = d.k === 's' ? { k: 's', n: d.n, c: d.c, w: d.w, p: d.p } : { k: d.k };
     if (d.k === 's') { r.ink.push(x); r.size += d.p.length; }
-    emit(room, 'ink', { round: r.id, ...x }, (y) => y !== p);
+    if (r === room.round) emit(room, 'ink', { round: r.id, ...x }, (y) => y !== p);
     return null;
   }
   const mayTalk = (room, id) => !room.opts.quiet && id !== room.round.star && !room.round.got.includes(id);
-  const openVote = (room) => room.phase === 'vote' && ['quip', 'fib', 'stop'].includes(room.mode);
+  const openVote = (room) => room.phase === 'vote' && ['quip', 'fib', 'stop', 'story', 'phone', 'whose', 'cards'].includes(room.mode);
 
   /** بطاقة «لا تقولها» انتهت: عُرفت، أو تُخطيت، أو قال المتكلم كلمة ممنوعة. */
   function flip(room, how, by = '') {
@@ -251,6 +257,7 @@ module.exports = ({ emit, byId, present, setPhase, log, startTurns, err, OK, fx 
   }
   function guess(room, p, text) {
     const r = room.round;
+    if (r.kind === 'bomb') return more.toss(room, p, text);
     if (room.phase === 'guess' && r.spy === p.id) {
       if (!r.options.includes(text)) return null;
       r.guess = text;
@@ -299,6 +306,7 @@ module.exports = ({ emit, byId, present, setPhase, log, startTurns, err, OK, fx 
     if (!r || ['lobby', 'result', 'end'].includes(room.phase) || !r.ids.includes(id)) return;
     r.ids = r.ids.filter((x) => x !== id);
     r.votes.delete(id); r.ready.delete(id);
+    if (more.is(r.kind)) { if (!r.seats) r.answers.delete(room.phase === 'write' ? id : ''); more.drop(room, id); return; }
     if (room.phase === 'write') r.answers.delete(id);
     if (r.kind !== 'quip') for (const [k, v] of r.votes) if (v === id) r.votes.delete(k);
     if (r.kind === 'spy' && r.spy === id && room.phase !== 'guess') return cancel(room, 'خرج الجاسوس من الروم، فأُلغيت الجولة.');
@@ -314,6 +322,7 @@ module.exports = ({ emit, byId, present, setPhase, log, startTurns, err, OK, fx 
     const name = (id) => r.names.get(id);
     const votes = [...r.votes];
     const v = { id: r.id, kind: r.kind, void: phase === 'result' ? r.void : '', total: room.total, points: over ? r.points : {}, prompt: r.prompt || '' };
+    if (more.is(r.kind)) return more.view(room, v);
     if (r.kind === 'quip' && (over || phase === 'vote')) {
       v.answers = r.order.map((id, i) => ({ k: String(i), text: r.answers.get(id), ...(over ? { id, name: name(id), by: votes.filter(([, to]) => to === String(i)).map(([x]) => name(x)) } : {}) }));
       if (over) v.answers.sort((a, b) => b.by.length - a.by.length);
@@ -343,6 +352,7 @@ module.exports = ({ emit, byId, present, setPhase, log, startTurns, err, OK, fx 
   function mine(room, me) {
     const r = room.round;
     if (!r.ids.includes(me.id)) return {};
+    if (more.is(r.kind)) return more.mine(room, me);
     if (r.kind === 'quip') return { answer: r.answers.get(me.id) || '', own: String(r.order.indexOf(me.id)) };
     if (r.kind === 'spy') { const spy = me.id === r.spy; return { spy, word: spy ? '' : r.word, options: spy && room.phase === 'guess' ? r.options : [] }; }
     if (r.kind === 'fib') return { answer: r.answers.get(me.id) || '', own: String(r.list.findIndex((x) => x.by.includes(me.id))) };
@@ -351,6 +361,9 @@ module.exports = ({ emit, byId, present, setPhase, log, startTurns, err, OK, fx 
     if (r.kind === 'taboo' && room.phase === 'act' && [r.star, r.judge].includes(me.id)) return { word: r.card[0], ban: r.card[1] };
     return {};
   }
-  return { is, fill, badFib, ink, mayTalk, openVote, start, next, settle, vote, guess, pass, burn, drop, view, mine };
+  /** رسومات «تلفون خربان» محفوظة مع الجولة، وتُطلب بالرقم. */
+  const art = (room, id) => (room.round && room.round.art && room.round.art.get(id)) || '';
+  const myInk = (room, p) => (room.mode === 'phone' ? (more.pad(room, p) || { ink: [] }).ink : room.round.ink || []);
+  return { art, myInk, takes: (room) => more.is(room.mode), take: more.take, is, fill, badFib, ink, mayTalk, openVote, start, next, settle, vote, guess, pass, burn, drop, view, mine };
 };
 Object.assign(module.exports, { KINDS, MIN, plain, starts });
