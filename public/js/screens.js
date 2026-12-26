@@ -197,12 +197,12 @@ screens.turns = () => turnBox(oddNote()) + cards();
 
 // ------------------------------------------------------------------ مختار الصور
 
-const CATS_PIC = { all: 'الكل', cartoon: 'كرتون', animal: 'حيوانات', game: 'ألعاب', movie: 'أفلام وغرائب', art: 'رسومات' };
+const CATS_PIC = { all: 'الكل', cartoon: 'كرتون', animal: 'حيوانات', game: 'ألعاب', movie: 'أفلام وغرائب', star: 'مشاهير', art: 'رسومات' };
 let picCat = 'all';
 let picSel = 0;
 let picFor = ''; // home: الصفحة الأولى، style: نافذة الشكل
 const picList = (cat) => [...PFPS.map((c, i) => [c, Art.PICS + i]), ...Array.from({ length: Art.COUNT }, (_, i) => ['art', i])].filter(([c]) => cat === 'all' || c === cat).map(([, n]) => n);
-const picGrid = () => picList(picCat).map((n) => `<button type="button" data-act="picsel" data-n="${n}" data-k="pic${n}" aria-label="صورة ${n}" aria-pressed="${n === picSel}">${Art.pfp(n)}</button>`).join('');
+const picGrid = () => picList(picCat).map((n) => `<button type="button" data-act="picsel" data-n="${n}" data-k="pic${n}" aria-label="صورة ${n}" aria-pressed="${n === picSel}">${Art.pfp(n).replace('<img ', '<img loading="lazy" ')}</button>`).join('');
 const picBig = () => `<span class="big1">${Art.pfp(picSel)}</span>`;
 dialogs.pics = () => `<h2>اختر صورتك</h2><div class="picker"><div class="side1"><div id="picbig">${picBig()}</div>${btn('picrandom', null, 'صورة عشوائية', 'ghost wide')}${btn('picok', null, 'اعتمد الصورة', 'solid wide')}</div>
   <div class="main1"><nav>${Object.entries(CATS_PIC).map(([k, l]) => `<button type="button" data-act="piccat" data-c="${k}" aria-pressed="${k === picCat}">${l}<small>${picList(k).length}</small></button>`).join('')}</nav><div id="picgrid">${picGrid()}</div></div></div>`;
