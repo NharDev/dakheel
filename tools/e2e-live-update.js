@@ -19,7 +19,7 @@ open(process.argv[2], async ({ page, ok, wait, errors }) => {
     const x = await a.ev("return {b:CATALOG.BUILD,up:document.body.classList.contains('offline'),s:S&&{r:S.round&&S.round.id,q:S.round&&S.round.prompt,ph:S.phase,left:S.endsAt-Date.now()-skew}}").catch(() => null);
     if (!x || x.up || x.b !== build) { moved = Date.now(); break; }
     was = x.s;
-    if (x.s.left < 15000 || x.s.ph !== 'write') { await a.ev("say('lobby')"); await a.until("S.phase==='lobby'"); await begin(); }
+    if (x.s.left < 15000 || x.s.ph !== 'write') { try { await a.ev("say('lobby')"); await a.until("S.phase==='lobby'"); await begin(); } catch { continue; } } // الصفحة تعيد فتح نفسها الآن
     await wait(300);
   }
   ok('بدأ الانتقال', !!moved);
