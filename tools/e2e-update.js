@@ -81,4 +81,11 @@ open(out, async ({ page, ok, wait, errors }) => {
   ok('الصوت رجع بين الكل', (await Promise.all(P.map((p) => p.until("S.players.filter(x=>x.id!==S.me.id&&x.mic).length>=2&&S.players.filter(x=>x.id!==S.me.id&&x.mic).every(x=>Date.now()-(H[x.id]||0)<2500)", 15000)))).every(Boolean), JSON.stringify(await d.ev('return [Voice.locked(),Voice.stats().gets]')));
   ok('لا زر تحديث معلّق ولا دوران', await a.ev("return document.querySelector('#update').hidden") && await a.ev('return wsReady()'));
   ok('بلا أخطاء في المتصفحات', !errors.length, errors.join('\n').slice(0, 600));
+  // شاشة الرجوع: لا صفحة فارغة، والخروج منها يعمل
+  await c.ev("arrive('الموقع يتحدّث الآن','تدخل الروم خلال ثوانٍ.')"); await wait(300);
+  await c.shot('u3-arriving');
+  await c.ev("document.querySelector('[data-act=giveup]').click()");
+  ok('زر الخروج يرجع إلى الصفحة الأولى', await c.until("!S&&!arriving&&!!document.querySelector('#home form')"));
+  await c.ev("document.querySelector('[data-act=resume]').click()");
+  ok('ويقدر يرجع إلى مقعده', await c.until('S&&S.players.length===4'));
 });

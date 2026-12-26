@@ -25,6 +25,14 @@ const isAdmin = (key) => crypto.timingSafeEqual(crypto.createHash('sha256').upda
 const FACTS = { PHASES: game.PHASES, MODES: game.MODES, OPTS: game.OPTS, FLAGS: game.FLAGS, ROLES: game.ROLES, TEAMS: game.TEAMS, CATS: game.CATS, MAX: game.MAX };
 const BUILD = ['js', 'css'].flatMap((d) => fs.readdirSync(path.join(PUBLIC, d)).sort().map((f) => `${d}/${f}`)).concat('index.html')
   .reduce((h, f) => h.update(fs.readFileSync(path.join(PUBLIC, f))), crypto.createHash('md5').update(JSON.stringify(FACTS))).digest('hex').slice(0, 10);
+/** كل ملف له رقم من محتواه، فالتحديث ينزّل ما تغيّر فقط والباقي من ذاكرة المتصفح. */
+const TAG = new Map();
+const tagOf = (url) => {
+  if (!TAG.has(url)) { let t = BUILD; try { t = crypto.createHash('md5').update(fs.readFileSync(path.join(PUBLIC, url))).digest('hex').slice(0, 10); } catch { /* catalog.js يولّده السيرفر */ } TAG.set(url, t); }
+  return TAG.get(url);
+};
+const PAGE = Buffer.from(fs.readFileSync(path.join(PUBLIC, 'index.html'), 'utf8').replace(/(src|href)="(\/(?:js|css)\/[\w.-]+)"/g, (_, a, f) => `${a}="${f}?v=${tagOf(f)}"`));
+const FOREVER = { 'Cache-Control': 'public, max-age=31536000, immutable' };
 const CATALOG = `window.CATALOG=${JSON.stringify({ BUILD, ...FACTS })};`;
 
 function send(res, status, type, body, extra) {
@@ -38,25 +46,29 @@ function origin(req) {
 
 const server = http.createServer((req, res) => {
   if (req.method === 'POST' && req.url === '/_handoff') return move.receive(req, res, unpark);
+  if (req.method === 'POST' && req.url === '/_heir') return move.heirs(req, res);
   if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, TYPES['.txt'], 'Method Not Allowed');
   let url;
   try { url = decodeURIComponent(req.url.split('?')[0]); } catch { return send(res, 400, TYPES['.txt'], 'Bad Request'); }
   if (url === '/healthz') return send(res, 200, TYPES['.json'], JSON.stringify({ ok: true, courts: game.rooms.size, now: Date.now() }));
-  if (url === '/_boot') return send(res, 200, TYPES['.json'], JSON.stringify({ boot: move.BOOT, courts: game.rooms.size, build: BUILD, moving: move.moving }), { 'Cache-Control': 'no-store', ...(move.moving ? { Connection: 'close' } : {}) });
+  if (url === '/_boot') return send(res, 200, TYPES['.json'], JSON.stringify({ boot: move.BOOT, courts: game.rooms.size, build: BUILD, moving: move.moving }), { 'Cache-Control': 'no-store', Connection: 'close' });
   const pic = /^\/p\/([A-Z0-9]{5})\/([a-f0-9]{10})\/([a-f0-9]{8})$/.exec(url);
   if (pic) {
     const p = (game.rooms.get(pic[1]) || { players: [] }).players.find((x) => x.id === pic[2]);
     if (!p || !p.pic) return send(res, 404, TYPES['.txt'], 'غير موجود');
     return send(res, 200, p.pic.type, p.pic.data, { 'Cache-Control': 'private, max-age=86400' });
   }
-  if (url === '/js/catalog.js') return send(res, 200, TYPES['.js'], CATALOG);
+  if (url === '/js/catalog.js') return send(res, 200, TYPES['.js'], CATALOG, fresh(req, BUILD));
   if (url === '/robots.txt') return send(res, 200, TYPES['.txt'], `User-agent: *\nDisallow: /s/\nSitemap: ${origin(req)}/sitemap.xml\n`);
   if (url === '/sitemap.xml') return send(res, 200, TYPES['.xml'], `<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>${origin(req)}/</loc></url></urlset>`);
 
-  const file = url === '/' || /^\/s\/[A-Za-z0-9]{1,8}\/?$/.test(url) ? path.join(PUBLIC, 'index.html') : path.join(PUBLIC, url);
+  if (url === '/' || url === '/index.html' || /^\/s\/[A-Za-z0-9]{1,8}\/?$/.test(url)) return send(res, 200, TYPES['.html'], PAGE);
+  const file = path.join(PUBLIC, url);
   if (url.includes('\0') || !file.startsWith(PUBLIC + path.sep)) return send(res, 404, TYPES['.txt'], 'غير موجود');
-  serveFile(req, res, file, /^\/(vendor|pfp)\//.test(url) ? { 'Cache-Control': 'public, max-age=31536000, immutable' } : {});
+  serveFile(req, res, file, /^\/(vendor|pfp)\//.test(url) ? FOREVER : /^\/(js|css)\/[\w.-]+$/.test(url) && req.url.includes('?v=') ? fresh(req, tagOf(url)) : {});
 });
+/** يُحفظ للأبد فقط إذا كان الرقم المطلوب هو رقم ملفنا: وقت التبديل قد يصل طلب النسخة الجديدة إلى القديمة. */
+function fresh(req, tag) { const v = /\?v=([a-f0-9]+)$/.exec(req.url); return v ? (v[1] === tag ? FOREVER : { 'Cache-Control': 'no-store' }) : {}; }
 
 /** الضغط مرة واحدة لكل ملف وخارج الخيط الرئيسي: ضغط ملف كبير مع كل طلب كان سيوقف الصوت عن كل الغرف. */
 const packed = new Map(); // الملف -> { mtime, body: وعد }
@@ -166,8 +178,14 @@ function relayVoice(ws, data) {
   }
 }
 
-const parked = new Set(); // يسألون عن غرف ما زالت في طريقها من النسخة السابقة
-function unpark() { for (const x of parked) { parked.delete(x); if (x.ws.readyState === 1) onMessage(x.ws, x.raw); } }
+const PARK_MS = 20_000; // أطول انتظار لأي شخص، ثم يصله جواب واضح
+const parked = new Set(); // رسائل تنتظر: دخول لغرف في طريقها من النسخة السابقة، أو ما وصل أثناء التسليم
+/** نأخذ القائمة كاملة أولًا: من يُعاد وضعه فيها أثناء المرور ينتظر المرة القادمة، وإلا دار السيرفر بلا نهاية. */
+function unpark() {
+  const list = [...parked];
+  parked.clear();
+  for (const x of list) if (x.ws.readyState === 1) { try { onMessage(x.ws, x.raw, x.at); } catch (e) { console.error('unpark', e); } }
+}
 const closeAll = () => wss.clients.forEach((c) => c.close(4001));
 
 function onAdmin(ws, type, d) {
@@ -186,17 +204,18 @@ function onAdmin(ws, type, d) {
   return tell(ws, 'admin_list', { rooms: game.adminList() });
 }
 
-function onMessage(ws, raw) {
-  if (move.moving) return;
+function onMessage(ws, raw, at = Date.now()) {
+  if (move.moving) { if (parked.size < 5000) parked.add({ ws, raw, at }); return; }
   const msg = JSON.parse(raw.toString());
   if (!msg || typeof msg.type !== 'string') return;
   const d = msg.payload && typeof msg.payload === 'object' ? msg.payload : {};
   if (msg.type === 'beat') return tell(ws, 'beat', {});
   if (msg.type === 'cancel_wait') return leaveDoor(ws);
   if (/^admin(_list|_do)?$/.test(msg.type)) return onAdmin(ws, msg.type, d);
-  if (msg.type === 'join' && d.code && move.expecting(!!d.token) && !game.rooms.has(String(d.code).toUpperCase())) {
-    parked.add({ ws, raw });
-    return tell(ws, 'note', { text: 'الموقع يتحدّث الآن، تدخل الروم خلال لحظات.' });
+  if (msg.type === 'join' && d.code && move.expecting() && Date.now() - at < PARK_MS && !game.rooms.has(String(d.code).toUpperCase())) {
+    const again = [...parked].some((x) => x.ws === ws);
+    parked.add({ ws, raw, at });
+    return again ? undefined : tell(ws, 'note', { text: 'الموقع يتحدّث الآن، تدخل الروم خلال لحظات.', moving: true });
   }
   if (msg.type === 'create' || msg.type === 'join') {
     leaveDoor(ws);
@@ -284,9 +303,9 @@ const timers = [
   }), 8000),
   setInterval(game.sweep, 5 * 60_000),
   setInterval(move.save, 10_000),
-  setInterval(() => { if (parked.size && !move.expecting()) unpark(); }, 1000),
+  setInterval(() => { if (parked.size && !move.moving && (!move.expecting() || [...parked].some((x) => Date.now() - x.at >= PARK_MS))) unpark(); }, 500),
   // بعد كل نشر يصبح الرابط العام عند النسخة الجديدة، فنسلّمها الغرف فورًا دون انتظار أمر الإيقاف
-  setInterval(() => { if (sockets.size) move.handoff(closeAll); }, 10_000)
+  setInterval(() => move.watch(sockets.size > 0, closeAll, unpark), 500)
 ];
 server.on('close', () => timers.forEach(clearInterval));
 

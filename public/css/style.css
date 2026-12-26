@@ -174,3 +174,5 @@ dialog .look,dialog .colors,dialog .frames{margin-top:16px}.filebtn{margin-top:1
 }
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 @media print{body>*:not(dialog){display:none!important}dialog{position:static;background:none;color:#000;max-height:none;width:100%;box-shadow:none}dialog>*:not(#doc){display:none!important}.paper small{color:#444}}
+
+.spin{display:block;width:34px;height:34px;margin:0 auto 18px;border:3px solid var(--raise);border-top-color:var(--ink);border-radius:50%;animation:spin .8s linear infinite}@keyframes spin{to{transform:rotate(1turn)}}

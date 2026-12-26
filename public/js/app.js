@@ -17,6 +17,8 @@ let selfTalking = false;
 let retry = 0;
 let waiting = null; // { code } على الباب بانتظار المضيف
 let beatAt = 0;
+let dialAt = 0; // متى بدأ الاتصال الحالي
+let arriving = false; // شاشة «نرجّعك إلى الروم» ظاهرة
 let editing = ''; // رقم الجولة التي يعدّل فيها جوابه
 let autoSent = ''; // رقم الجولة التي أُرسلت مسودتها وحدها عند انتهاء الوقت
 const store = {
@@ -62,8 +64,11 @@ const btn = (act, ic, label, cls = '', data = '') => `<button type="button" clas
 
 // ------------------------------------------------------------------ الاتصال
 
+let redial;
 function connect(then) {
   beatAt = 0;
+  dialAt = Date.now();
+  clearTimeout(redial);
   ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}`);
   ws.binaryType = 'arraybuffer';
   ws.onopen = () => { retry = 0; if (Admin.key) say('admin', { key: Admin.key }); then && then(); };
@@ -76,24 +81,40 @@ function connect(then) {
     const update = !!e && e.code === 4001; // السيرفر يتحدّث، والروم محفوظ عنده
     if (update && (session || waiting)) return comeBack();
     if (waiting) { const { code } = waiting; waiting = null; home(code); return toast('انقطع الاتصال أثناء الانتظار، جرّب مرة ثانية.'); }
-    if (!session) return;
+    if (!session) { if (arriving) { home(); toast('انقطع الاتصال، جرّب مرة ثانية.'); } return; }
     document.body.classList.add('offline');
-    setTimeout(() => connect(() => say('join', { code: session.code, token: session.token, device: Prefs.device, keep: true, mic: wantMic })), Math.min(8000, 700 * 2 ** retry++));
+    if (!S) arrive('نعيد الاتصال', 'لحظات ونرجّعك إلى الروم.');
+    redial = setTimeout(rejoin, Math.min(5000, 400 * 2 ** retry++));
   };
+}
+
+const rejoin = () => { if (session) connect(() => say('join', { code: session.code, token: session.token, device: Prefs.device, keep: true, mic: wantMic })); };
+// رجع النت: لا ننتظر دور المحاولة القادمة
+addEventListener('online', () => { if (session && (!ws || ws.readyState > 1) && !document.body.classList.contains('updating')) rejoin(); });
+/** بدل صفحة فارغة: يعرف ماذا يحدث، ويقدر يخرج في أي لحظة. */
+function arrive(title, text) {
+  arriving = true;
+  document.body.dataset.phase = 'home';
+  $('#room').hidden = true;
+  $('#home').hidden = false;
+  $('#home').innerHTML = `<div class="intro" role="status"><span class="spin"></span><h1>${title}</h1><p>${text}</p></div><div class="desk">${btn('giveup', null, 'ارجع إلى الصفحة الأولى', 'ghost')}</div>`;
 }
 
 // ------------------------------------------------------------------ التحديث وسط اللعب
 
 /** السيرفر سلّم الروم لنسخة جديدة: ننتظرها، ثم نعيد فتح الصفحة إن تغيّرت الواجهة أو نتصل فقط إن لم تتغير. */
 async function comeBack() {
+  const of = session;
+  if (!S && session) arrive('نحدّث اللعبة', 'ثوانٍ ونرجّعك إلى نفس المكان.');
   document.body.classList.add('offline', 'updating');
   for (;;) {
     const b = await fetch('/_boot', { cache: 'no-store', signal: AbortSignal.timeout?.(6000) }).then((r) => r.json()).catch(() => null);
     if (b && b.build && !b.moving) { if (b.build !== CATALOG.BUILD && refresh(b.build)) return; break; }
-    await new Promise((r) => setTimeout(r, 600 + Math.random() * 500));
+    await new Promise((r) => setTimeout(r, 300 + Math.random() * 300));
+    if (session !== of) return; // خرج أثناء الانتظار
   }
   if (waiting) { const { code } = waiting; waiting = null; document.body.classList.remove('offline', 'updating'); enter('join', { code, name: store.get('name'), ...myCard() }); return; }
-  if (session) connect(() => say('join', { code: session.code, token: session.token, device: Prefs.device, keep: true, mic: wantMic }));
+  rejoin();
 }
 /** يعيد فتح الصفحة على النسخة الجديدة ويحفظ أين كان. مرة واحدة لكل نسخة، حتى لا تدور الصفحة إن بقي ملف قديم. */
 function refresh(build) {
@@ -126,11 +147,12 @@ function restore() {
 }
 // المتصفح قد يوقف الصوت بعد إعادة الفتح حتى أول لمسة، فأي ضغطة تكفي
 document.addEventListener('pointerdown', () => { if (S && Voice.locked()) Voice.unlock().then(nowLine).catch(() => {}); }, true);
-/** نبضة من جهة المتصفح: إذا لم يرد السيرفر 15 ثانية فالاتصال ميت ولو بدا مفتوحًا، فنعيده. */
+/** نبضة من جهة المتصفح: إذا لم يرد السيرفر 10 ثوانٍ فالاتصال ميت ولو بدا مفتوحًا، فنعيده. */
 setInterval(() => {
+  if (ws && ws.readyState === 0 && Date.now() - dialAt > 10_000) return lost(); // اتصال لا يفتح ولا يفشل
   if (!wsReady() || !(session || waiting)) return;
-  if (!beatAt) { beatAt = Date.now(); ws.send('{"type":"beat"}'); } else if (Date.now() - beatAt > 15_000) lost();
-}, 5000);
+  if (!beatAt) { beatAt = Date.now(); ws.send('{"type":"beat"}'); } else if (Date.now() - beatAt > 10_000) lost();
+}, 4000);
 function lost() {
   if (!ws || ws.readyState > 1) return;
   const dead = ws;
@@ -168,6 +190,7 @@ function quit(text) {
   history.replaceState(null, '', '/');
   document.title = 'مين الدخيل؟';
   document.body.classList.remove('offline', 'updating', 'sideopen');
+  clearTimeout(redial);
   home();
   if (text) toast(text);
 }
@@ -193,6 +216,7 @@ const on = {
     const first = !S;
     S = s;
     skew = s.now - Date.now();
+    arriving = false;
     if (first) { $('#home').hidden = true; $('#home').innerHTML = ''; $('#room').hidden = false; }
     Voice.sync(s);
     render();
@@ -208,7 +232,7 @@ const on = {
   react: (d) => flyMeme(d),
   rtc: (d) => Voice.onsignal(d),
   peer_reset: (d) => { Voice.reset(d.id); if (S) Voice.sync(S); },
-  note: (d) => toast(d.text),
+  note(d) { if (d.moving && !S) arrive('الموقع يتحدّث الآن', 'تدخل الروم خلال ثوانٍ.'); else toast(d.text); },
   fail(d) {
     toast(d.text);
     if (S) { $('#play')._html = null; render(); }
@@ -218,6 +242,7 @@ const on = {
       store.del('seat');
       if (d.code === 'need_name' && code) home(code);
     }
+    if (arriving) home();
   },
   fx(d) {
     Sfx.play(d.kind);
@@ -292,6 +317,7 @@ setInterval(() => { const t = $('#tag'); if (t) { t.dataset.n = (+t.dataset.n + 
 function home(code = (/^\/s\/([A-Za-z0-9]+)/.exec(location.pathname) || [])[1]) {
   $('#room').hidden = true;
   const el = $('#home');
+  arriving = false;
   el.hidden = false;
   document.body.dataset.phase = 'home';
   delete document.body.dataset.mode;
@@ -637,6 +663,7 @@ const acts = {
     try { await navigator.clipboard.writeText(url); toast('نُسخ رابط الدعوة، أرسله لأصحابك.'); } catch { prompt('انسخ الرابط', url); }
   },
   update() { store.del('tried', sessionStorage); refresh('manual'); },
+  giveup() { if (ws) { ws.onclose = ws.onmessage = ws.onopen = null; ws.close(); ws = null; } quit(); },
   resume() { const s = store.get('seat'); if (s) { session = s; enter('join', s); } },
   hometab(d) { homeTab = d.t; home(); },
   fresh() { history.replaceState(null, '', '/'); home(); }
@@ -679,7 +706,7 @@ function start() {
   if (back && back.door) { const { door } = back; back = null; document.body.dataset.phase = 'home'; return enter('join', { code: door, name: store.get('name'), ...myCard() }); }
   const saved = store.get('session', sessionStorage);
   if (saved && location.pathname.toUpperCase() === `/S/${saved.code}`) {
-    if (back) { $('#home').hidden = false; $('#home').innerHTML = '<div class="intro"><h1>تحدّثت اللعبة</h1><p>نرجّعك إلى نفس المكان.</p></div>'; }
+    arrive(back ? 'تحدّثت اللعبة' : 'نرجّعك إلى الروم', 'لحظات وتكمل من نفس المكان.');
     session = saved;
     connect(() => say('join', { ...saved, device: Prefs.device }));
   } else home();

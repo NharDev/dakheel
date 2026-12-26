@@ -650,10 +650,10 @@ const playerActs = {
 };
 
 /**
- * تحديث الموقع وسط اللعب: يتوقف الوقت من لحظة التسليم حتى يرجع كل من كان موجودًا (أو 20 ثانية)،
+ * تحديث الموقع وسط اللعب: يتوقف الوقت من لحظة التسليم حتى يرجع كل من كان موجودًا (أو 12 ثانية)،
  * ثم يكمل من حيث وقف، فلا يضيع على أحد دور ولا تصويت وهو يعيد فتح صفحته.
  */
-const RESUME_MS = 20_000;
+const RESUME_MS = 12_000;
 const FREE = ['chat', 'mic', 'here', 'react', 'sound', 'inkall', 'style', 'skip']; // ما يُسمح به أثناء الانتظار
 function freeze(room, at) {
   const ids = room.players.filter((p) => p.connected).map((p) => p.id);
