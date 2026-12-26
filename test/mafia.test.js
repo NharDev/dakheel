@@ -3,6 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const crypto = require('crypto');
 const g = require('../src/game');
+const { EXTRA, TEAMS, deckFor } = require('../src/mafia');
 
 const dev = () => crypto.randomBytes(16).toString('hex');
 function table(n, opts = {}) {
@@ -41,7 +42,7 @@ test('توزيع الأدوار: العدد صحيح والحد الأدنى خ�
     assert.equal(r.filter((x) => x === 'doctor').length, 1);
     assert.equal(r.filter((x) => x === 'sniper').length, 1);
   }
-  assert.equal(g.mafiaCount(5, 3), 1); // المضيف لا يقدر يكسر التوازن
+  assert.equal(g.mafiaCount(5, 4), 2); // المضيف لا يقدر يكسر التوازن
 });
 
 test('لا يتسرب دور أحد: كل واحد يرى نفسه، والمافيا ترى بعضها', () => {
@@ -178,7 +179,7 @@ test('تبديل اللعبة قبل البداية فقط، وكل لعبة ت�
 
 test('لعب عشوائي كثير: كل لعبة تنتهي ولا يعلق شيء', () => {
   for (let k = 0; k < 300; k++) {
-    const t = table(5 + (k % 8), { turn: k % 2 ? 15 : 0 });
+    const t = table(5 + (k % 8), { turn: k % 2 ? 15 : 0, mafia: k % 5, ...Object.fromEntries(EXTRA.map((r) => [r, Math.random() < 0.5])) });
     g.act(t.room, t.host, 'start', {});
     let steps = 0;
     while (t.room.phase !== 'end') {
@@ -187,10 +188,147 @@ test('لعب عشوائي كثير: كل لعبة تنتهي ولا يعلق ش�
       for (const p of t.room.players) {
         const id = Math.random() < 0.1 ? 'skip' : all[Math.floor(Math.random() * all.length)];
         g.act(t.room, p, 'pick', { id });
+        g.act(t.room, p, 'pick', { id, alt: true });
+        g.view(t.room, p);
         if (Math.random() < 0.8) g.act(t.room, p, 'vote', { id });
       }
       if (t.room.phase !== 'end') expire(t.room);
     }
-    assert.ok(['town', 'mafia'].includes(t.room.round.win));
+    assert.ok(['town', 'mafia', 'killer', 'none'].includes(t.room.round.win));
   }
+});
+
+// ------------------------------------------------------------------ الأدوار الجديدة
+
+const alt = (t, i, j) => g.act(t.room, t.ps[i], 'pick', { id: t.ps[j].id, alt: true });
+const notes = (t, i) => g.view(t.room, t.ps[i]).me.notes;
+const dayVote = (t, list) => { toVote(t); list.forEach(([i, j]) => vote(t, i, j)); while (['vote', 'last'].includes(t.room.phase)) expire(t.room); };
+
+test('المضيف يختار الأدوار: ما أطفأه لا يظهر، وما اختاره يظهر', () => {
+  const none = Object.fromEntries(EXTRA.map((k) => [k, false]));
+  assert.deepEqual([...new Set(deckFor(8, { ...none, mafia: 2 }))].sort(), ['citizen', 'mafia']);
+  for (const k of EXTRA) {
+    const d = deckFor(8, { ...none, [k]: true, mafia: 2 });
+    assert.equal(d.length, 8);
+    assert.equal(d.filter((x) => x === k).length, k === 'twin' ? 2 : 1, k);
+    assert.equal(d.filter((x) => TEAMS[x] === 'mafia').length, 2, k);
+  }
+  const all = Object.fromEntries(EXTRA.map((k) => [k, true]));
+  for (let i = 0; i < 200; i++) { const n = 5 + (i % 8); assert.equal(deckFor(n, { ...all, mafia: 0 }).length, n); }
+  const t = table(6, { sheikh: false, lawyer: true });
+  assert.ok(!t.room.opts.sheikh && t.room.opts.lawyer);
+});
+
+test('الشيخ: يعرف وحده، والزعيم يبدو بريئًا، والملفّق يخدعه', () => {
+  const t = deal(['sheikh', 'mafia', 'godfather', 'framer', 'citizen', 'citizen', 'citizen', 'citizen', 'citizen'], { mafia: 3 });
+  assert.ok(pick(t, 0, 0).error);
+  pick(t, 0, 1); expire(t.room);
+  assert.deepEqual([notes(t, 0)[0].bad, notes(t, 0)[0].role], [true, '']);
+  assert.ok(t.ps.slice(1).every((_, i) => !notes(t, i + 1).length));
+  dayVote(t, []); expire(t.room);
+  pick(t, 0, 2); expire(t.room); assert.equal(notes(t, 0)[1].bad, false);
+  dayVote(t, []); expire(t.room);
+  pick(t, 0, 4); alt(t, 3, 4); expire(t.room); assert.equal(notes(t, 0)[2].bad, true);
+  dayVote(t, []); expire(t.room);
+  t.room.opts.exact = true;
+  pick(t, 0, 5); expire(t.room); assert.equal(notes(t, 0)[3].role, 'citizen');
+});
+
+test('المحامي: تسقط كل الأصوات عمّن دافع عنه، ولا يعيده مرتين', () => {
+  const t = deal(['mafia', 'lawyer', 'citizen', 'citizen', 'citizen', 'citizen']);
+  pick(t, 1, 2); expire(t.room);
+  dayVote(t, [[0, 2], [1, 2], [3, 2], [4, 2], [5, 0], [2, 0]]);
+  assert.equal(t.room.round.out.id, t.ps[0].id); // صوتان ضد المافيا غلبا أربعة أبطلها المحامي
+  assert.equal(g.view(t.room, t.ps[4]).round.out.shield, 'ل2');
+  const b = deal(['mafia', 'lawyer', 'citizen', 'citizen', 'citizen', 'citizen']);
+  pick(b, 1, 1); expire(b.room); dayVote(b, []); expire(b.room);
+  assert.ok(pick(b, 1, 1).error && pick(b, 1, 2).ok);
+});
+
+test('الكاتم: المكتوم لا يُسمع ولا يكتب نهارًا، ويبقى له صوته', () => {
+  const t = deal(['mafia', 'silencer', 'citizen', 'citizen', 'citizen', 'citizen', 'citizen'], { mafia: 2, turn: 15 });
+  assert.equal(g.act(t.room, t.ps[0], 'pick', { id: t.ps[2].id, alt: true }), null);
+  assert.ok(alt(t, 1, 0).error); alt(t, 1, 2); expire(t.room);
+  assert.equal(g.view(t.room, t.ps[4]).round.hushName, 'ل2');
+  expire(t.room);
+  assert.equal(t.room.phase, 'turns');
+  for (let i = 0; t.room.phase === 'turns'; i++) { assert.ok(i < 9 && t.room.turn.list[t.room.turn.i] !== t.ps[2].id); expire(t.room); }
+  const v = g.view(t.room, t.ps[2]).me;
+  assert.ok(!g.hears(t.room, t.ps[2], t.ps[3]) && g.hears(t.room, t.ps[3], t.ps[2]));
+  assert.deepEqual([v.voice, v.chat, v.shut], ['hush', '', true]);
+  t.room.out = []; g.act(t.room, t.ps[2], 'sound', { n: 1 }); assert.equal(t.room.out.length, 0);
+  expire(t.room); assert.ok(vote(t, 2, 0).ok);
+  expire(t.room); while (t.room.phase !== 'night') expire(t.room);
+  assert.equal(t.room.round.hush, '');
+});
+
+test('الحارس يموت بدل من يحرسه، والطبيب يُنقذ قبله', () => {
+  const t = deal(['mafia', 'bodyguard', 'doctor', 'citizen', 'citizen', 'citizen']);
+  pick(t, 0, 3); pick(t, 1, 3); expire(t.room);
+  assert.ok(alive(t, 3) && !alive(t, 1));
+  const b = deal(['mafia', 'bodyguard', 'doctor', 'citizen', 'citizen', 'citizen']);
+  pick(b, 0, 3); pick(b, 1, 3); pick(b, 2, 3); expire(b.room);
+  assert.equal(b.room.round.alive.size, 6);
+});
+
+test('المعطّل: من عطّله لا يحدث فعله، ولا يعرف من عطّله', () => {
+  const t = deal(['mafia', 'blocker', 'citizen', 'citizen', 'citizen']);
+  pick(t, 0, 2); pick(t, 1, 0); expire(t.room);
+  assert.equal(t.room.round.alive.size, 5);
+  assert.deepEqual(notes(t, 0), [{ day: 1, kind: 'stopped' }]);
+  dayVote(t, []); expire(t.room);
+  assert.ok(pick(t, 1, 0).error);
+});
+
+test('المتعقّب يعرف من زار، والصياد يأخذ معه من اختاره', () => {
+  const t = deal(['mafia', 'tracker', 'hunter', 'citizen', 'citizen', 'citizen', 'citizen']);
+  pick(t, 0, 3); pick(t, 1, 0); pick(t, 2, 4); expire(t.room);
+  assert.equal(notes(t, 1)[0].toName, 'ل3');
+  assert.equal(g.view(t.room, t.ps[2]).me.mark, 'ل4');
+  dayVote(t, [[0, 2], [1, 2], [4, 2], [5, 2]]);
+  assert.ok(!alive(t, 2) && !alive(t, 4) && t.room.round.out.also === t.ps[4].id);
+  const b = deal(['mafia', 'hunter', 'citizen', 'citizen', 'citizen']);
+  pick(b, 0, 1); pick(b, 1, 0); expire(b.room); expire(b.room);
+  assert.equal(b.room.round.win, 'town');
+});
+
+test('العمدة بصوتين، والتوأم يعرف توأمه، والوسيط يسمع الأموات ليلًا فقط', () => {
+  const t = deal(['mafia', 'mayor', 'twin', 'twin', 'medium', 'citizen', 'citizen', 'citizen']);
+  assert.equal(g.view(t.room, t.ps[2]).players[3].role, 'twin');
+  assert.equal(g.view(t.room, t.ps[4]).players[3].role, '');
+  pick(t, 0, 7); expire(t.room);
+  assert.ok(!g.hears(t.room, t.ps[7], t.ps[4]));
+  dayVote(t, [[1, 5], [0, 6]]);
+  assert.ok(!alive(t, 5) && alive(t, 6));
+  expire(t.room);
+  assert.ok(g.hears(t.room, t.ps[7], t.ps[4]) && !g.hears(t.room, t.ps[4], t.ps[7]) && !g.hears(t.room, t.ps[7], t.ps[1]));
+});
+
+test('المهرّج يفوز إن طردوه، والسفّاح يفوز إن بقي مع واحد', () => {
+  const t = deal(['mafia', 'jester', 'citizen', 'citizen', 'citizen', 'citizen']);
+  expire(t.room); dayVote(t, [[0, 1], [2, 1], [3, 1]]);
+  expire(t.room); assert.equal(t.room.phase, 'night');
+  expire(t.room); dayVote(t, [[2, 0], [3, 0]]); expire(t.room);
+  assert.equal(t.room.round.win, 'town');
+  assert.deepEqual(t.ps.map((p) => [p.score, p.wins]), [[0, 0], [2, 1], [1, 1], [1, 1], [1, 1], [1, 1]]);
+  const k = deal(['mafia', 'killer', 'citizen', 'citizen', 'citizen']);
+  pick(k, 0, 2); pick(k, 1, 0); expire(k.room);
+  dayVote(k, []); expire(k.room); assert.equal(k.room.phase, 'night'); // لا مافيا، لكن السفّاح حي
+  pick(k, 1, 3); expire(k.room); expire(k.room);
+  assert.equal(k.room.round.win, 'killer');
+  assert.equal(k.ps[1].score, 2);
+});
+
+test('غرفة من النسخة السابقة وسط لعبة مافيا تكمل', () => {
+  const t = deal([R.m, R.d, R.s, R.c, R.c, R.c]);
+  const r = t.room.round;
+  for (const k of ['alt', 'last', 'notes', 'hush', 'shield', 'mark', 'voided', 'won']) delete r[k];
+  for (const k of Object.keys(t.room.opts)) if (EXTRA.includes(k) && !['doctor', 'sniper'].includes(k)) delete t.room.opts[k];
+  for (const m of ['draw', 'fib', 'stop', 'rather']) delete t.room.all[m];
+  r.lastSave = t.ps[3].id;
+  g.adopt(t.room);
+  assert.ok(t.room.opts === t.room.all.mafia && t.room.opts.sheikh === false && t.room.all.draw);
+  assert.ok(pick(t, 1, 3).error);
+  pick(t, 0, 4); expire(t.room); g.view(t.room, t.ps[0]);
+  assert.ok(!alive(t, 4));
 });

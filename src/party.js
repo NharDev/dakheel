@@ -1,12 +1,16 @@
 'use strict';
 /**
- * الألعاب الخفيفة: أضحك جواب (quip)، مين فينا (who)، لا تقولها (taboo)، الجاسوس (spy).
+ * الألعاب الخفيفة: أضحك جواب (quip)، مين فينا (who)، لا تقولها (taboo)، الجاسوس (spy)،
+ * ارسم وخمّن (draw)، فشّرها (fib)، إنسان حيوان جماد (stop)، لو خيّروك (rather).
  * كل واحدة تستعمل المراحل نفسها، وما يخفى عن لاعب لا يخرج إلا من view و mine.
  */
 const crypto = require('crypto');
-const { QUIPS, WHOS, TABOO, SPY } = require('./packs');
+const { QUIPS, WHOS, TABOO, SPY, DRAW, FIBS, STOP, RATHER } = require('./packs');
 
-const KINDS = ['quip', 'who', 'taboo', 'spy'];
+const KINDS = ['quip', 'who', 'taboo', 'spy', 'draw', 'fib', 'stop', 'rather'];
+const QUEUED = ['taboo', 'draw']; // كل دور فيها للاعب واحد، والأدوار في طابور
+const HURRY_MS = 12_000;
+const INK_MAX = 60_000;
 const MIN = 3;
 const RESULT_MS = 16_000;
 const CARD_MS = 9000;
@@ -19,7 +23,10 @@ function shuffle(a) { for (let i = a.length - 1; i > 0; i--) { const j = crypto.
 /** للمقارنة فقط: بلا تشكيل ولا «ال» ولا فروق الهمزات والتاء المربوطة. */
 const plain = (t) => String(t).replace(/[\u064b-\u0652\u0640]/g, '').replace(/[أإآ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه').replace(/[^\p{L}\p{N} ]/gu, '').trim().split(/\s+/).map((w) => (w.length > 4 ? w.replace(/^ال/, '') : w)).join('');
 
-module.exports = ({ byId, present, setPhase, log, startTurns, err, OK, fx }) => {
+/** أول حرف من الكلمة بعد حذف «ال». */
+const starts = (text, letter) => String(text).replace(/[\u064b-\u0652\u0640]/g, '').replace(/[أإآ]/g, 'ا').trim().replace(/^ال(?=\S{2})/, '').startsWith(letter);
+
+module.exports = ({ emit, byId, present, setPhase, log, startTurns, err, OK, fx }) => {
   const is = (room) => KINDS.includes(room.mode);
   const onOf = (room) => room.round.ids.map((id) => byId(room, id)).filter((p) => p && present(p));
   function draw(room, list) {
@@ -34,8 +41,8 @@ module.exports = ({ byId, present, setPhase, log, startTurns, err, OK, fx }) => 
 
   function start(room, list) {
     room.queue = [];
-    for (let i = 0; room.mode === 'taboo' && i < room.opts.rounds; i++) room.queue.push(...shuffle(list.map((p) => p.id)));
-    room.total = room.mode === 'taboo' ? room.queue.length : room.opts.rounds;
+    for (let i = 0; QUEUED.includes(room.mode) && i < room.opts.rounds; i++) room.queue.push(...shuffle(list.map((p) => p.id)));
+    room.total = QUEUED.includes(room.mode) ? room.queue.length : room.opts.rounds;
     return begin(room);
   }
   function begin(room, again) {
@@ -48,7 +55,7 @@ module.exports = ({ byId, present, setPhase, log, startTurns, err, OK, fx }) => 
     }
     const ids = list.map((p) => p.id);
     let star = '';
-    if (room.mode === 'taboo') {
+    if (QUEUED.includes(room.mode)) {
       while (room.queue.length && !ids.includes(star)) star = room.queue.shift();
       if (!ids.includes(star)) return setPhase(room, 'end');
     }
@@ -69,6 +76,19 @@ module.exports = ({ byId, present, setPhase, log, startTurns, err, OK, fx }) => 
       r.options = shuffle([fresh, ...words.filter((w) => w !== fresh).slice(0, 7)]);
       r.spy = any(ids);
       setPhase(room, 'roles', ROLES_MS);
+    } else if (room.mode === 'rather') {
+      r.pair = draw(room, RATHER);
+      setPhase(room, 'vote', room.opts.vote * 1000);
+    } else if (room.mode === 'fib') {
+      [r.prompt, r.truth] = draw(room, FIBS);
+      r.list = [];
+      setPhase(room, 'write', room.opts.write * 1000);
+    } else if (room.mode === 'stop') {
+      Object.assign(r, { letter: draw(room, STOP.letters), cats: STOP.cats, first: '', bad: new Map() });
+      setPhase(room, 'write', room.opts.write * 1000);
+    } else if (room.mode === 'draw') {
+      Object.assign(r, { star, word: draw(room, DRAW), got: [], feed: [], ink: [], size: 0 });
+      setPhase(room, 'act', room.opts.act * 1000);
     } else {
       Object.assign(r, { star, judge: ids[(ids.indexOf(star) + 1) % ids.length], card: draw(room, TABOO), done: [], feed: [] });
       setPhase(room, 'act', room.opts.act * 1000);
@@ -88,7 +108,7 @@ module.exports = ({ byId, present, setPhase, log, startTurns, err, OK, fx }) => 
       log(room, 'أُلغيت ثلاث جولات وراء بعض، فتوقفت اللعبة.');
       return setPhase(room, 'lobby');
     }
-    if (room.mode === 'taboo' ? !room.queue.length : room.no >= room.opts.rounds) return setPhase(room, 'end');
+    if (QUEUED.includes(room.mode) ? !room.queue.length : room.no >= room.opts.rounds) return setPhase(room, 'end');
     return begin(room);
   }
 
@@ -99,6 +119,14 @@ module.exports = ({ byId, present, setPhase, log, startTurns, err, OK, fx }) => 
     const max = Math.max(0, ...n.values());
     if (r.kind === 'quip') r.order.forEach((id, i) => { if (n.get(String(i))) give(room, id, n.get(String(i))); });
     if (r.kind === 'who' && max > 1) for (const [by, to] of r.votes) if (n.get(to) === max) give(room, by, 1);
+    if (r.kind === 'rather' && n.get('a') !== n.get('b')) for (const [by, to] of r.votes) if (n.get(to) === max) give(room, by, 1);
+    if (r.kind === 'fib') {
+      for (const [by, to] of r.votes) {
+        const x = r.list[to];
+        if (x.truth) give(room, by, 2); else for (const id of x.by) give(room, id, 1);
+      }
+    }
+    if (r.kind === 'stop') for (const row of sheet(room)) for (const x of row) if (x.pts) give(room, x.id, x.pts);
     if (r.kind === 'spy') {
       r.caught = n.get(r.spy) === max && max > 0 && [...n.values()].filter((v) => v === max).length === 1;
       for (const [by, to] of r.votes) if (to === r.spy) give(room, by, 1);
@@ -108,6 +136,16 @@ module.exports = ({ byId, present, setPhase, log, startTurns, err, OK, fx }) => 
     }
     return setPhase(room, 'result', RESULT_MS);
   }
+  /** جدول الأجوبة: كلمة صحيحة لوحدها نقطتان، ومكررة نقطة. وتسقط الكلمة إن اعترض عليها أكثر من نصف الباقين. */
+  function sheet(room) {
+    const r = room.round;
+    const half = (r.ids.length - 1) / 2;
+    return r.cats.map((_, c) => {
+      const row = [...r.answers].map(([id, list]) => { const text = list[c] || ''; const no = (r.bad.get(`${c}:${id}`) || new Set()).size; return { id, name: r.names.get(id), text, no, ok: !!text && starts(text, r.letter) && no <= half }; });
+      for (const x of row) x.pts = !x.ok ? 0 : row.some((y) => y !== x && y.ok && plain(y.text) === plain(x.text)) ? 1 : 2;
+      return row;
+    });
+  }
   function settle(room, force) {
     const r = room.round;
     if (!r) return false;
@@ -116,9 +154,14 @@ module.exports = ({ byId, present, setPhase, log, startTurns, err, OK, fx }) => 
     if (phase === 'roles') { if (force) startTurns(room, shuffle([...r.ids])); return !!force; }
     if (phase === 'write') {
       if (!force && on.some((p) => !r.answers.has(p.id))) return false;
-      if (r.answers.size < 2) { cancel(room, 'ما وصلت أجوبة كافية، نجرّب غيره.'); return true; }
+      if (r.answers.size < (r.kind === 'quip' ? 2 : 1)) { cancel(room, 'ما وصلت أجوبة كافية، نجرّب غيره.'); return true; }
       room.voids = 0;
       r.order = shuffle([...r.answers.keys()]);
+      if (r.kind === 'fib') {
+        const lies = new Map(); // كذبتان متطابقتان خيار واحد لصاحبيهما
+        for (const [id, text] of r.answers) { const k = plain(text); if (!lies.has(k)) lies.set(k, { text, by: [] }); lies.get(k).by.push(id); }
+        r.list = shuffle([{ text: r.truth, truth: true, by: [] }, ...lies.values()]);
+      }
       setPhase(room, 'vote', room.opts.vote * 1000);
       return true;
     }
@@ -135,7 +178,8 @@ module.exports = ({ byId, present, setPhase, log, startTurns, err, OK, fx }) => 
       return true;
     }
     if (phase === 'act') {
-      if (!force && on.some((p) => p.id === r.star)) return false;
+      const busy = r.kind === 'draw' && on.filter((p) => p.id !== r.star).every((p) => r.got.includes(p.id)) ? false : on.some((p) => p.id === r.star);
+      if (!force && busy) return false;
       setPhase(room, 'result', CARD_MS);
       return true;
     }
@@ -151,11 +195,52 @@ module.exports = ({ byId, present, setPhase, log, startTurns, err, OK, fx }) => 
     const r = room.round;
     if (room.phase !== 'vote' || !r.ids.includes(p.id) || typeof d.id !== 'string') return null;
     if (r.kind === 'quip') { const id = r.order[d.id]; if (!/^\d+$/.test(d.id) || !id || id === p.id) return null; }
-    else if (!r.ids.includes(d.id) || (r.kind === 'spy' && d.id === p.id)) return null;
+    else if (r.kind === 'rather') { if (!['a', 'b'].includes(d.id)) return null; }
+    else if (r.kind === 'fib') { if (!/^\d+$/.test(d.id) || !r.list[d.id] || r.list[d.id].by.includes(p.id)) return null; }
+    else if (r.kind === 'stop') {
+      if (d.id !== 'ok') return object(r, p, d.id);
+    } else if (!r.ids.includes(d.id) || (r.kind === 'spy' && d.id === p.id)) return null;
     r.votes.set(p.id, d.id);
     settle(room);
     return OK;
   }
+  /** اعتراض على كلمة في الجدول، والضغطة الثانية تسحبه. */
+  function object(r, p, key) {
+    const [, c, id] = /^(\d):(\w+)$/.exec(key) || [];
+    if (!id || id === p.id || !r.answers.has(id) || !(r.answers.get(id) || [])[c]) return null;
+    if (!r.bad.has(key)) r.bad.set(key, new Set());
+    const set = r.bad.get(key);
+    if (!set.delete(p.id)) set.add(p.id);
+    return OK;
+  }
+  /** أول من يملأ كل الخانات يقصّر الوقت على الباقين. */
+  function fill(room, p, list, done) {
+    const r = room.round;
+    const words = r.cats.map((_, i) => list[i] || '');
+    r.answers.set(p.id, words);
+    if (done && !r.first && words.every((w) => starts(w, r.letter))) {
+      r.first = p.id;
+      if (room.endsAt > Date.now() + HURRY_MS) { room.endsAt = Date.now() + HURRY_MS; fx(room, 'hurry'); }
+    }
+    settle(room);
+    return OK;
+  }
+  const badFib = (room, text) => (plain(text) === plain(room.round.truth) ? 'هذا هو الجواب الصحيح! اكتب كذبة بدله.' : '');
+  /** خطوط الرسام تصل للكل كما هي، وتُحفظ لمن يعيد فتح صفحته. s: خط، u: تراجع، c: مسح. */
+  function ink(room, p, d) {
+    const r = room.round;
+    if (r.star !== p.id) return null;
+    if (d.k === 'c') { r.ink = []; r.size = 0; }
+    else if (d.k === 'u') { const last = r.ink.length && r.ink[r.ink.length - 1].n; r.ink = r.ink.filter((x) => x.n !== last); r.size = r.ink.reduce((n, x) => n + x.p.length, 0); }
+    else if (d.k !== 's' || !Number.isInteger(d.n) || !Number.isInteger(d.c) || d.c < 0 || d.c > 11 || !(d.w >= 1 && d.w <= 60) || !Array.isArray(d.p) || d.p.length % 2 || d.p.length > 300 || r.size > INK_MAX || !d.p.every((x) => Number.isInteger(x) && x >= -50 && x <= 1050)) return null;
+    const x = d.k === 's' ? { k: 's', n: d.n, c: d.c, w: d.w, p: d.p } : { k: d.k };
+    if (d.k === 's') { r.ink.push(x); r.size += d.p.length; }
+    emit(room, 'ink', { round: r.id, ...x }, (y) => y !== p);
+    return null;
+  }
+  const mayTalk = (room, id) => !room.opts.quiet && id !== room.round.star && !room.round.got.includes(id);
+  const openVote = (room) => room.phase === 'vote' && ['quip', 'fib', 'stop'].includes(room.mode);
+
   /** بطاقة «لا تقولها» انتهت: عُرفت، أو تُخطيت، أو قال المتكلم كلمة ممنوعة. */
   function flip(room, how, by = '') {
     const r = room.round;
@@ -174,6 +259,7 @@ module.exports = ({ byId, present, setPhase, log, startTurns, err, OK, fx }) => 
       return OK;
     }
     if (room.phase !== 'act' || !text || !r.ids.includes(p.id) || p.id === r.star || p.id === r.judge || p.silenced) return null;
+    if (r.kind === 'draw') return guessDraw(room, p, text);
     const hit = plain(text) === plain(r.card[0]);
     r.feed.push({ id: p.id, name: p.name, text, hit });
     if (r.feed.length > 6) r.feed.shift();
@@ -182,8 +268,31 @@ module.exports = ({ byId, present, setPhase, log, startTurns, err, OK, fx }) => 
     give(room, r.star, 1);
     return flip(room, 'hit', p.name);
   }
-  const pass = (room, p) => (room.phase === 'act' && room.round.star === p.id ? flip(room, 'skip') : null);
-  const burn = (room, p) => (room.phase === 'act' && room.round.judge === p.id ? flip(room, 'burn') : null);
+  function guessDraw(room, p, text) {
+    const r = room.round;
+    if (r.got.includes(p.id)) return null;
+    const hit = plain(text) === plain(r.word);
+    r.feed.push({ id: p.id, name: p.name, text: hit ? 'عرفها' : text, hit });
+    if (r.feed.length > 6) r.feed.shift();
+    if (!hit) return OK;
+    give(room, p.id, Math.max(1, 3 - r.got.length));
+    give(room, r.star, 1);
+    r.got.push(p.id);
+    fx(room, 'hit');
+    settle(room);
+    return OK;
+  }
+  /** الرسام يبدّل كلمة صعبة، ما دام لم يعرفها أحد. */
+  function swap(room, p) {
+    const r = room.round;
+    if (r.star !== p.id || r.got.length) return null;
+    Object.assign(r, { word: draw(room, DRAW), ink: [], size: 0 });
+    emit(room, 'ink', { round: r.id, k: 'c' });
+    fx(room, 'skip');
+    return OK;
+  }
+  const pass = (room, p) => (room.mode === 'draw' ? swap(room, p) : room.phase === 'act' && room.round.star === p.id ? flip(room, 'skip') : null);
+  const burn = (room, p) => (room.phase === 'act' && room.mode === 'taboo' && room.round.judge === p.id ? flip(room, 'burn') : null);
 
   function drop(room, id) {
     const r = room.round;
@@ -194,7 +303,7 @@ module.exports = ({ byId, present, setPhase, log, startTurns, err, OK, fx }) => 
     if (r.kind !== 'quip') for (const [k, v] of r.votes) if (v === id) r.votes.delete(k);
     if (r.kind === 'spy' && r.spy === id && room.phase !== 'guess') return cancel(room, 'خرج الجاسوس من الروم، فأُلغيت الجولة.');
     if (r.ids.length < MIN && room.phase !== 'guess') return cancel(room, 'لم يبقَ عدد كافٍ من اللاعبين.');
-    if (r.judge === id) r.judge = r.ids[(r.ids.indexOf(r.star) + 1) % r.ids.length];
+    if (r.judge && r.judge === id) r.judge = r.ids[(r.ids.indexOf(r.star) + 1) % r.ids.length];
     settle(room);
   }
 
@@ -218,6 +327,16 @@ module.exports = ({ byId, present, setPhase, log, startTurns, err, OK, fx }) => 
       if (over || phase === 'guess') Object.assign(v, { spy: r.spy, spyName: name(r.spy), caught: r.caught, votes: votes.map(([by, to]) => ({ by, to })) });
       if (over) Object.assign(v, { word: r.word, guess: r.guess || '' });
     }
+    if (r.kind === 'rather') {
+      v.pair = r.pair;
+      if (over) v.sides = ['a', 'b'].map((k) => { const l = votes.filter(([, to]) => to === k); return { n: l.length, who: room.opts.secret ? [] : l.map(([id]) => ({ id, name: name(id) })) }; });
+    }
+    if (r.kind === 'fib' && (over || phase === 'vote')) v.list = r.list.map((x, i) => ({ k: String(i), text: x.text, ...(over ? { truth: !!x.truth, by: x.by.map((id) => ({ id, name: name(id) })), fell: votes.filter(([, to]) => to === String(i)).map(([id]) => name(id)) } : {}) }));
+    if (r.kind === 'stop') {
+      Object.assign(v, { letter: r.letter, cats: r.cats, firstName: name(r.first) || '' });
+      if (over || phase === 'vote') v.sheet = sheet(room).map((row) => row.map((x) => ({ ...x, pts: over ? x.pts : 0 })));
+    }
+    if (r.kind === 'draw') Object.assign(v, { star: r.star, starName: name(r.star), got: r.got, feed: r.feed, word: over ? r.word : '', hint: over ? '' : r.word.replace(/\S/g, '_') });
     if (r.kind === 'taboo') Object.assign(v, { star: r.star, starName: name(r.star), judge: r.judge, judgeName: name(r.judge), done: r.done, feed: r.feed });
     return v;
   }
@@ -226,9 +345,12 @@ module.exports = ({ byId, present, setPhase, log, startTurns, err, OK, fx }) => 
     if (!r.ids.includes(me.id)) return {};
     if (r.kind === 'quip') return { answer: r.answers.get(me.id) || '', own: String(r.order.indexOf(me.id)) };
     if (r.kind === 'spy') { const spy = me.id === r.spy; return { spy, word: spy ? '' : r.word, options: spy && room.phase === 'guess' ? r.options : [] }; }
+    if (r.kind === 'fib') return { answer: r.answers.get(me.id) || '', own: String(r.list.findIndex((x) => x.by.includes(me.id))) };
+    if (r.kind === 'stop') return { answer: r.answers.has(me.id), words: r.answers.get(me.id) || [], no: [...r.bad].filter(([, set]) => set.has(me.id)).map(([k]) => k) };
+    if (r.kind === 'draw') return { word: me.id === r.star || r.got.includes(me.id) ? r.word : '' };
     if (r.kind === 'taboo' && room.phase === 'act' && [r.star, r.judge].includes(me.id)) return { word: r.card[0], ban: r.card[1] };
     return {};
   }
-  return { is, start, next, settle, vote, guess, pass, burn, drop, view, mine };
+  return { is, fill, badFib, ink, mayTalk, openVote, start, next, settle, vote, guess, pass, burn, drop, view, mine };
 };
-Object.assign(module.exports, { KINDS, MIN, plain });
+Object.assign(module.exports, { KINDS, MIN, plain, starts });

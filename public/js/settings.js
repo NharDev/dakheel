@@ -13,6 +13,7 @@
     ${range('sound', 'gain', 'قوة المايك', 20, 250, 10)}
     ${Voice.canPickOut ? '<label>السماعة<select data-pref="sound.out" id="outsel"><option value="">الافتراضية في الجهاز</option></select></label>' : ''}
     ${range('sound', 'volume', 'صوت الناس', 0, 100, 5)}
+    ${range('sound', 'board', 'الساوند بورد (الصفر يكتمه عندك)', 0, 100, 5)}
     <details><summary>خيارات أكثر</summary><div class="stack">
     ${range('sound', 'fx', 'أصوات اللعبة', 0, 100, 5)}
     <label class="check"><input type="checkbox" id="hearme"> أسمعني صوتي أثناء التجربة</label>
@@ -20,9 +21,15 @@
     <p class="hint">الاتصال المباشر أسرع لكنه يكشف عنوان IP للموجودين. إذا أوقفته يمر صوتك عبر الخادم بعد تحديث الصفحة.</p>
     ${btn('resetprefs', null, 'أعد إعدادات الصوت الأصلية', 'link', 'data-kind="sound"')}</div></details></div>`;
 
+  // خلفية، لوحة، لون مميز، نص. الألوان نفسها في game.css
+  const THEMES = {
+    graphite: ['رمادي', '#212121', '#363636', '#e9c46a', '#ececec'], black: ['أسود', '#000000', '#1f1f1f', '#8d96a3', '#ececec'], light: ['فاتح', '#f4f4f4', '#ffffff', '#1c1c1c', '#1c1c1c'],
+    ocean: ['بحر', '#08222b', '#113a47', '#4fd1c5', '#e3f4f5'], forest: ['غابة', '#14211a', '#22382b', '#9fce6a', '#eaf3e6'], dusk: ['غروب', '#2a1720', '#46262f', '#ff9a5c', '#ffeee4'],
+    palace: ['قصر', '#1c1013', '#381c21', '#d9aa52', '#f8ecd9'], neon: ['نيون', '#07070d', '#14141f', '#39f3bb', '#eafff8'], comic: ['كوميكس', '#ffd84a', '#ffffff', '#e5342b', '#161616'], paper: ['دفتر', '#f3ecdb', '#fffaf0', '#2f5fa8', '#2b2620']
+  };
   const ACCENTS = { '#23a55a': 'أخضر', '#3b82f6': 'أزرق', '#8b5cf6': 'بنفسجي', '#e0862e': 'برتقالي', '#db4d78': 'وردي', '#8d96a3': 'رمادي' };
   dialogs.ui = () => `${head('ui')}<div class="stack">
-    ${pick('ui', 'theme', 'السمة', { graphite: 'رمادي', black: 'أسود', light: 'فاتح' })}
+    <fieldset class="themes"><legend>الثيم</legend>${Object.entries(THEMES).map(([k, [l, bg, panel, mark, ink]]) => `<button type="button" data-act="theme" data-t="${k}" aria-pressed="${Prefs.ui.theme === k}" style="--a:${bg};--b:${panel};--c:${mark};--d:${ink}"><i><u></u><u></u><s></s></i>${l}</button>`).join('')}</fieldset>
     <fieldset class="colors"><legend>لون التمييز</legend>${Object.entries(ACCENTS).map(([c, l]) => `<button type="button" data-act="accent" data-c="${c}" style="background:${c}" aria-label="${l}" aria-pressed="${Prefs.ui.accent === c}"></button>`).join('')}</fieldset>
     ${range('ui', 'zoom', 'حجم الواجهة', 80, 140, 5)}
     ${pick('ui', 'size', 'حجم الصور', { small: 'صغير', normal: 'عادي', big: 'كبير' })}
@@ -60,6 +67,7 @@
     } catch (e) { toast(e.message); }
   };
   acts.accent = (d) => { Prefs.set('ui', 'accent', d.c); document.querySelectorAll('.colors button').forEach((b) => b.setAttribute('aria-pressed', b.dataset.c === d.c)); };
+  acts.theme = (d) => { Prefs.set('ui', 'theme', d.t); document.querySelectorAll('.themes button').forEach((b) => b.setAttribute('aria-pressed', b.dataset.t === d.t)); };
   acts.resetprefs = (d) => { Prefs.reset(d.kind); if (d.kind === 'sound') Voice.apply('all'); openDialog(d.kind); };
 
   document.addEventListener('input', (e) => {

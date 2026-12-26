@@ -426,6 +426,7 @@ const Sfx = (() => {
     hit() { tone(784, 0, 0.12, 0.13); tone(1175, 0.09, 0.3, 0.13); },
     skip() { tone(400, 0, 0.14, 0.1, 'sine', 240); },
     burn() { tone(130, 0, 0.55, 0.2, 'sawtooth', 110); tone(98, 0, 0.55, 0.16, 'square'); },
+    hurry() { for (let i = 0; i < 4; i++) tone(988, i * 0.11, 0.08, 0.13, 'square'); },
     pop() { tone(300, 0, 0.12, 0.16, 'sine', 900); },
     roles() { tone(73, 0, 2.2, 0.3, 'sawtooth', 55); tone(220, 0.5, 1.6, 0.1, 'triangle', 208); tone(311, 0.9, 1.4, 0.08, 'triangle'); },
     night() { tone(330, 0, 0.9, 0.1, 'sine', 220); tone(247, 0.5, 1.2, 0.1, 'sine', 165); },

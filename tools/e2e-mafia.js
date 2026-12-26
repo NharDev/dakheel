@@ -54,7 +54,7 @@ open(out, async ({ page, ok, wait, errors }) => {
   await wait(3600);
   const roles = await Promise.all(P.map((p) => p.ev('return S.me.role')));
   console.log('     ', NAMES.map((n, i) => `${n}=${roles[i]}`).join(' '));
-  for (const r of ['mafia', 'doctor', 'sniper', 'citizen']) await P[roles.indexOf(r)].shot(`m4-role-${r}`);
+  for (const r of ['mafia', 'sheikh', 'doctor', 'sniper', 'citizen']) await P[roles.indexOf(r)].shot(`m4-role-${r}`);
   await phone.shot('m4-role-phone');
   const seen = await Promise.all(P.map((p) => p.ev('return S.players.filter(x=>x.role).length')));
   const M = roles.filter((r) => r === 'mafia').length;
@@ -74,9 +74,12 @@ open(out, async ({ page, ok, wait, errors }) => {
   for (const p of mafs) await p.ev(`document.querySelector('.tile[data-id="${ids[victim]}"]').click()`);
   await wait(400); await maf.shot('m5-night-picked');
   await doc.ev(`document.querySelector('.tile[data-id="${ids[at('doctor')]}"]').click()`);
+  const sh = P[at('sheikh')];
+  await sh.ev(`document.querySelector('.tile[data-id="${ids[at('mafia')]}"]').click()`);
   ok('الصباح بعد اكتمال الأفعال', await a.until('S.phase==="morning"', 12000));
   ok('مات من اختارته المافيا', await a.ev(`return S.round.news.dead[0].id==='${ids[victim]}'`));
-  await wait(2200); await a.shot('m6-morning'); await wait(2800); await a.shot('m6-morning2');
+  ok('الشيخ وحده يعرف النتيجة', (await Promise.all(P.map((p) => p.ev('return (S.me.notes||[]).filter(n=>n.kind==="sheikh"&&n.bad).length')))).every((n, i) => n === (is(i, 'sheikh') ? 1 : 0)));
+  await wait(2200); await a.shot('m6-morning'); await sh.shot('m6-morning-sheikh'); await wait(2800); await a.shot('m6-morning2');
   ok('الكلام بالدور', await a.until('S.phase==="turns"', 12000));
   const spk = ids.indexOf(await a.ev('return S.turn'));
   await heard('الدور: صاحبه وحده مسموع', (s, l) => s === spk && l !== s);
@@ -109,6 +112,7 @@ open(out, async ({ page, ok, wait, errors }) => {
     const target = ids.find((id, i) => i !== victim && !is(i, 'mafia') && !is(i, 'doctor'));
     await P[last].ev(`say('pick',{id:'${target}'})`);
     await doc.ev(`say('pick',{id:'${target}'})`);
+    await sh.ev(`say('pick',{id:'${ids[last]}'})`);
   }
   ok('القناص أنهى اللعبة وفازت المدينة', await a.until('S.phase==="end"&&S.round.win==="town"', 24000));
   await wait(2500); await a.shot('m13-win'); await wait(3200); await a.shot('m13-end'); await phone.shot('m13-end-phone');

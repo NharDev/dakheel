@@ -1,4 +1,4 @@
-/* global CATALOG, MODES, MAX, S, $, esc, btn, icon, face, nameTag, who, screens, cinema, JOKES, meme, tiles, group, box, turnBox, lineup, head, seg, acts, forms, say, Sfx, LABEL, editing, nm */
+/* global store, CATALOG, MODES, MAX, S, $, esc, btn, icon, face, nameTag, who, screens, cinema, JOKES, meme, tiles, group, box, turnBox, lineup, head, seg, acts, forms, say, Sfx, LABEL, editing, nm */
 /** شاشات الألعاب الخفيفة، واختيار اللعبة القادمة من شاشة النهاية. */
 
 Object.assign(JOKES, {
@@ -12,7 +12,7 @@ const playing = () => S.players.filter((p) => p.in && p.on && !p.afk);
 const voted = () => `صوّت ${playing().filter((p) => p.done).length} من ${playing().length}.`;
 const watch = () => (S.me.in ? '' : '<p class="sub">دخلت أثناء الجولة، وتلعب من القادمة.</p>');
 const lastRound = () => S.no >= (S.round.total || S.opts.rounds);
-const nextBtn = () => (S.me.host ? btn('skip', null, S.round.void ? 'أعد الجولة' : lastRound() ? 'النتيجة النهائية' : S.mode === 'taboo' ? 'الدور التالي' : 'الجولة التالية', 'solid') : '');
+const nextBtn = () => (S.me.host ? btn('skip', null, S.round.void ? 'أعد الجولة' : lastRound() ? 'النتيجة النهائية' : ['taboo', 'draw'].includes(S.mode) ? 'الدور التالي' : 'الجولة التالية', 'solid') : '');
 const ask = (r) => `مين فينا ${esc(r.prompt)}؟`;
 
 /** كلمة الجاسوس أو تنبيهه، تبقى ظاهرة طول الجولة. */
@@ -83,6 +83,74 @@ const party = {
     }
   }
 };
+Object.assign(party, {
+  draw: {
+    act() {
+      const r = S.round;
+      const star = r.star === S.me.id;
+      const gap = r.hint.split(' ').map((w) => `<i>${w.length}</i>`).join('');
+      const top = star ? `<div class="word1"><small>ارسم</small><b>${esc(S.me.word)}</b></div>${r.got.length ? '' : btn('pass', 'next', 'كلمة ثانية', 'ghost')}`
+        : S.me.word ? `<div class="word1"><small>عرفتها</small><b>${esc(S.me.word)}</b></div><p class="sub">لا تقلها للباقين.</p>`
+          : `<h2>شو بيرسم ${esc(r.starName)}؟</h2><p class="hintw">${r.hint.includes(' ') ? 'كلمتان' : 'كلمة'}، عدد الحروف ${gap}</p>${S.me.in ? '<form data-form="guess" class="ansform"><input id="guess" data-keep name="text" required maxlength="40" autocomplete="off" placeholder="اكتب تخمينك" aria-label="تخمينك"><button class="solid">خمّن</button></form>' : watch()}`;
+      return `<section class="q">${head()}${top}<div class="feed" aria-live="polite">${[...r.feed].reverse().map((f) => `<p class="${f.hit ? 'hit' : ''}"><b>${esc(f.name)}</b>${esc(f.text)}</p>`).join('')}</div></section>`;
+    },
+    result() {
+      const r = S.round;
+      const names = r.got.map((id) => esc(who(id, '').name)).join('، ');
+      return box(`الكلمة: ${esc(r.word)}`, r.got.length ? `عرفها بالترتيب: ${names}` : 'ولا واحد عرفها.', nextBtn());
+    }
+  },
+  fib: {
+    write() {
+      const r = S.round;
+      const sent = S.me.answer && editing !== r.id;
+      const form = !S.me.in ? watch() : sent ? `<div class="sent"><p>${esc(S.me.answer)}</p>${btn('edit', 'pen', 'عدّل كذبتك', 'link')}</div>`
+        : `<form data-form="answer" class="ansform"><input id="ans" data-keep name="text" required maxlength="80" autocomplete="off" placeholder="اكتب كذبة مقنعة" aria-label="كذبتك" value="${esc(S.me.answer)}"><button class="solid">أرسل</button></form>`;
+      return `<section class="q">${head()}<h2>${gapText(r.prompt)}</h2>${form}<p class="sub">${sent ? 'وصلت كذبتك. ننتظر الباقين.' : 'المعلومة حقيقية وناقصة. املأ الفراغ بكذبة يصدقها أصحابك.'}</p></section>`;
+    },
+    vote: () => box(gapText(S.round.prompt), `${S.me.in ? 'واحد من هذه هو الصحيح. أي واحد؟ ' : ''}${voted()}`) + `<section class="cards">${S.round.list.map((x) => `<button type="button" class="card quip${S.me.vote === x.k ? ' picked' : ''}" data-act="vote" data-id="${x.k}" data-k="f${x.k}"${S.me.own === x.k || !S.me.in ? ' disabled' : ''} aria-pressed="${S.me.vote === x.k}"><span class="txt">${S.me.own === x.k ? '<b>كذبتك</b>' : ''}<strong>${esc(x.text)}</strong></span></button>`).join('')}</section>`,
+    result() {
+      const r = S.round;
+      const list = [...r.list].sort((a, b) => b.truth - a.truth || b.fell.length - a.fell.length);
+      return box(gapText(r.prompt, r.list.find((x) => x.truth).text), 'من عرف الحقيقة أخذ نقطتين، وكل من انخدع نقطة لصاحب الكذبة.', nextBtn()) + `<section class="cards">${list.map((x) => `<div class="card quip${x.truth ? ' best' : ''}"><span class="txt"><b>${x.truth ? 'الحقيقة' : `كذبة ${x.by.map((p) => esc(p.name)).join(' و')}`}</b><strong>${esc(x.text)}</strong></span><small class="by">${x.fell.length ? `${x.truth ? 'عرفها' : 'انخدع بها'}: ${x.fell.map(esc).join('، ')}` : x.truth ? 'ولا واحد عرفها' : 'لم تخدع أحدًا'}</small></div>`).join('')}</section>`;
+    }
+  },
+  stop: {
+    write() {
+      const r = S.round;
+      const sent = S.me.answer && editing !== r.id;
+      const words = S.me.words || [];
+      const form = !S.me.in ? watch() : sent ? `<div class="sent"><p>${words.filter(Boolean).map(esc).join('، ') || 'لا شيء'}</p>${btn('edit', 'pen', 'عدّل', 'link')}</div>`
+        : `<form data-form="words" class="stopform">${r.cats.map((c, i) => `<label>${c}<input id="w${i}" data-keep maxlength="24" autocomplete="off" placeholder="${r.letter}" value="${esc(words[i] || '')}"></label>`).join('')}<button class="solid wide">خلّصت</button></form>`;
+      return `<section class="q">${head()}<div class="letter"><small>الحرف</small><b>${r.letter}</b></div>${r.firstName ? `<p class="sub hurry">${esc(r.firstName)} خلّص! أسرعوا.</p>` : ''}${form}<p class="sub">${sent ? 'وصلت كلماتك. ننتظر الباقين.' : 'كلمة لكل خانة تبدأ بالحرف. أول من يملؤها كلها يترك للباقين 12 ثانية.'}</p></section>`;
+    },
+    vote: () => `<section class="q wideq">${head()}<h2>في كلمة غلط؟</h2><p class="sub">${S.me.in ? 'اضغط على أي كلمة لتعترض عليها. تسقط إن اعترض أكثر من نصف الباقين. ' : ''}${voted()}</p>${sheet(true)}${S.me.in ? btn('vote', 'check', S.me.vote ? 'سُجّلت موافقتك' : 'انتهيت من المراجعة', S.me.vote ? 'active' : 'solid', 'data-id="ok"') : ''}</section>`,
+    result: () => `<section class="q wideq">${head()}<h2>حرف ${S.round.letter}</h2><p class="sub">الكلمة التي لم يكتبها غيرك بنقطتين، والمكررة بنقطة.</p>${sheet(false)}${nextBtn()}</section>`
+  },
+  rather: {
+    vote: () => box('لو خيّروك؟', voted(), `<div class="versus">${['a', 'b'].map((k, i) => `<button type="button" class="side-${k}" data-act="vote" data-id="${k}" data-k="r${k}" aria-pressed="${S.me.vote === k}"${S.me.in ? '' : ' disabled'}>${esc(S.round.pair[i])}</button>`).join('<i>أو</i>')}</div>`),
+    result() {
+      const { sides, pair } = S.round;
+      const all = sides[0].n + sides[1].n;
+      return box(sides[0].n === sides[1].n ? 'انقسمتم بالنص' : `الأغلبية: ${esc(pair[sides[0].n > sides[1].n ? 0 : 1])}`, sides[0].n === sides[1].n ? 'تعادل، ولا نقاط هذه الجولة.' : 'كل من كان مع الأغلبية أخذ نقطة.', `<div class="versus over">${sides.map((s, i) => `<div class="side-${'ab'[i]}${s.n > sides[1 - i].n ? ' won1' : ''}" style="--w:${Math.round((s.n / all) * 100)}%"><b>${Math.round((s.n / all) * 100)}%</b><span>${esc(pair[i])}</span><span class="from">${s.who.map((p) => `<span class="face" title="${esc(p.name)}">${face(who(p.id, p.name))}</span>`).join('')}</span></div>`).join('')}</div>${nextBtn()}`);
+    }
+  }
+});
+const gapText = (t, fill = '') => esc(t).replace('___', fill ? `<mark>${esc(fill)}</mark>` : '<i class="gap"></i>');
+/** جدول «إنسان حيوان جماد»: صف لكل لاعب، وعمود لكل خانة. */
+function sheet(live) {
+  const r = S.round;
+  const people = (r.sheet[0] || []).map((x) => x.id);
+  const sum = (id) => r.sheet.reduce((n, row) => n + row.find((x) => x.id === id).pts, 0);
+  return `<div class="sheet"><table><thead><tr><th></th>${r.cats.map((c) => `<th>${c}</th>`).join('')}${live ? '' : '<th>المجموع</th>'}</tr></thead><tbody>${people.map((id) => `<tr><th>${esc(r.sheet[0].find((x) => x.id === id).name)}</th>${r.sheet.map((row, c) => {
+    const x = row.find((y) => y.id === id);
+    const key = `${c}:${id}`;
+    const cls = !x.text ? 'none2' : x.ok ? `pt${live ? '' : x.pts}` : 'bad2';
+    return `<td class="${cls}">${!x.text ? '' : live && S.me.in && id !== S.me.id ? `<button type="button" data-act="vote" data-id="${key}" data-k="s${key}" aria-pressed="${S.me.no.includes(key)}">${esc(x.text)}${x.no ? `<em>${x.no}</em>` : ''}</button>` : `<span>${esc(x.text)}${live && x.no ? `<em>${x.no}</em>` : ''}</span>`}</td>`;
+  }).join('')}${live ? '' : `<td><b>${sum(id)}</b></td>`}</tr>`).join('')}</tbody></table></div>`;
+}
+forms.words = () => { const f = $('[data-form=words]'); editing = ''; if (f) say('answer', { round: S.round.id, list: S.round.cats.map((_, i) => $(`#w${i}`).value.trim()), done: true }); };
+
 for (const [k, set] of Object.entries(party)) {
   const { result } = set;
   set.result = () => (S.round.void ? box(esc(S.round.void), '', nextBtn()) : result());
@@ -110,16 +178,20 @@ Object.assign(cinema, {
 
 // ------------------------------------------------------------------ الإعدادات والقوانين
 
-const FLAG_TEXT = { quip: { quiet: 'اكتم المايكات وقت الكتابة' }, who: { secret: 'أصوات سرية', quiet: 'اكتم المايكات وقت التصويت' }, taboo: { quiet: 'المتكلم وحده مسموع، والباقي يخمّن كتابة' }, spy: { quiet: 'اكتم المايكات وقت التصويت' } };
+const FLAG_TEXT = { quip: { quiet: 'اكتم المايكات وقت الكتابة' }, who: { secret: 'أصوات سرية', quiet: 'اكتم المايكات وقت التصويت' }, draw: { quiet: 'اكتم المايكات وقت الرسم' }, fib: { quiet: 'اكتم المايكات وقت الكتابة' }, stop: { quiet: 'اكتم المايكات وقت الكتابة' }, rather: { secret: 'أصوات سرية' }, taboo: { quiet: 'المتكلم وحده مسموع، والباقي يخمّن كتابة' }, spy: { quiet: 'اكتم المايكات وقت التصويت' } };
 function partySetup() {
   const o = S.opts;
   const list = Object.entries(CATALOG.OPTS[S.mode]);
   if (!S.me.host) return `<p class="sum">${list.map(([k, l]) => `${partyLabel(k)[0]}: ${partyLabel(k)[1](o[k] ?? l[0])}`).join('، ')}.</p>`;
   return `<div class="setup"><div class="pair2">${list.map(([k, l]) => seg(partyLabel(k)[0], `o-${k}`, l.map((v) => [v, partyLabel(k)[1](v)]), o[k], `data-opt="${k}"`)).join('')}</div>${CATALOG.FLAGS[S.mode].map((k) => `<label class="check"><input type="checkbox" data-opt="${k}" data-k="o${k}"${o[k] ? ' checked' : ''}> ${FLAG_TEXT[S.mode][k]}</label>`).join('')}</div>`;
 }
-const partyLabel = (k) => (S.mode === 'taboo' && k === 'rounds' ? ['كم مرة يشرح كل لاعب', (n) => n] : LABEL[k]);
+const partyLabel = (k) => (k === 'rounds' && S.mode === 'taboo' ? ['كم مرة يشرح كل لاعب', (n) => n] : k === 'rounds' && S.mode === 'draw' ? ['كم مرة يرسم كل لاعب', (n) => n] : k === 'act' && S.mode === 'draw' ? ['وقت الرسم', (n) => `${n} ث`] : k === 'vote' && S.mode === 'stop' ? ['وقت المراجعة', (n) => `${n} ث`] : LABEL[k]);
 
 const RULES = {
+  draw: ['ارسم وخمّن', ['كل دور فيه رسام تصله كلمة يرسمها، والباقون يكتبون تخمينهم.', 'أول من يعرفها يأخذ ثلاث نقاط، والثاني نقطتين، والباقي نقطة. والرسام يأخذ نقطة عن كل من عرفها.', 'ممنوع كتابة الكلمة أو حروفها في الرسمة.'], 'الكل يتكلم ما عدا الرسام ومن عرف الكلمة، حتى لا يفضحها.'],
+  fib: ['فشّرها', ['تظهر معلومة حقيقية وفيها فراغ، وكل واحد يملؤه بكذبة مقنعة.', 'تظهر الكذبات مع الجواب الحقيقي، ويختار كل واحد ما يصدّقه.', 'من عرف الحقيقة يأخذ نقطتين، وكل من ينخدع بكذبتك يعطيك نقطة.'], 'صمت وقت الكتابة، وكلام مفتوح وقت الاختيار.'],
+  stop: ['إنسان حيوان جماد', ['يظهر حرف، وتملأ ست خانات بكلمات تبدأ به. «ال» التعريف لا تُحسب.', 'أول من يملؤها كلها يترك للباقين 12 ثانية.', 'بعدها تراجعون الكلمات، وتسقط أي كلمة يعترض عليها أكثر من نصف الباقين.', 'الكلمة التي لم يكتبها غيرك بنقطتين، والمكررة بنقطة.'], 'صمت وقت الكتابة، وكلام مفتوح وقت المراجعة.'],
+  rather: ['لو خيّروك', ['يظهر خياران، وكل واحد يختار واحدًا.', 'من كان مع الأغلبية يأخذ نقطة، والتعادل بلا نقاط.'], 'الكلام مفتوح طول اللعبة. دافعوا عن اختياركم.'],
   quip: ['أضحك جواب', ['يظهر موقف مضحك، وكل واحد يكتب جوابه.', 'تظهر الأجوبة بلا أسماء وتصوّتون لأضحكها. لا أحد يصوّت لنفسه.', 'كل صوت نقطة لصاحب الجواب.'], 'صمت وقت الكتابة، وكلام مفتوح وقت الأجوبة والضحك.'],
   who: ['مين فينا؟', ['يظهر سؤال عن مجموعتكم، وكل واحد يصوّت لمن ينطبق عليه أكثر.', 'من صوّت مع الأغلبية يأخذ نقطة، فخمّن رأي الكل لا رأيك وحدك.'], 'الكلام مفتوح طول اللعبة، إلا إن كتمه المضيف وقت التصويت.'],
   taboo: ['لا تقولها', ['كل دور فيه متكلم يشرح كلمات، وتحت كل كلمة أربع ممنوعات لا يقولها ولا يقول الكلمة نفسها.', 'الباقون يكتبون تخمينهم. من يعرفها يأخذ نقطة، والمتكلم مثله.', 'الحكم يرى البطاقة، ويضغط الزر الأحمر إن قال المتكلم كلمة ممنوعة.'], 'المتكلم وحده مسموع، حتى لا يصرخ أحد بالجواب.'],
@@ -137,7 +209,7 @@ function nextGame() {
   return `<section class="nextup"><h3>${h ? 'اختر اللعبة القادمة، وتبدأ فورًا بنفس الفريق' : 'شو نلعب بعدها؟ اقترح على المضيف'}</h3><div class="modes">${Object.entries(MODES).map(([k, m]) => {
     const by = S.wish.filter((w) => w.mode === k);
     return `<button type="button" class="mode m-${k}" data-act="${h ? 'nextgame' : 'wish'}" data-m="${k}" data-k="n${k}"${h ? '' : ` aria-pressed="${mine === k}"`}${n < m.min ? ' disabled' : ''}>${icon(MODE_ICON[k])}<span><b>${m.name}</b><small>${n < m.min ? `تحتاج ${m.min} لاعبين` : k === S.mode ? 'مرة ثانية' : MODE_TEXT[k]}</small></span>${by.length ? `<span class="from">${by.map((w) => `<span class="face">${face(who(w.id, ''))}</span>`).join('')}</span>` : ''}</button>`;
-  }).join('')}</div>${h ? btn('lobby', 'gear', 'غيّر الإعدادات أولًا', 'link') : ''}</section>`;
+  }).join('')}</div>${h ? `<div>${btn('anymode', 'dice', 'لعبة عشوائية', 'link')}${btn('lobby', 'gear', 'غيّر الإعدادات أولًا', 'link')}</div>` : ''}</section>`;
 }
 acts.nextgame = (d) => say('next', { mode: d.m });
 acts.wish = (d) => { Sfx.play('pick'); say('wish', { mode: d.m }); };
