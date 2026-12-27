@@ -86,7 +86,7 @@ open(out, async ({ page, ok, wait, errors }) => {
       const n = lines[k];
       await p.ev(`document.querySelector('.dots [data-i="${k}"]').click()`); await wait(150);
       await p.ev("$('[data-act=dubrec]').click()");
-      if (k === 0) { await p.until("Dub.state==='count'&&$('.count')", 5000); if (i !== 1) await p.shot(`d4-count${i}`); await p.until("Dub.state==='rec'&&$('.fill.go')", 9000); await wait(250); if (i !== 1) await p.shot(`d5-rec${i}`); }
+      if (k === 0) { await p.until("Dub.state==='count'&&$('.count')", 5000); if (i !== 1) await p.shot(`d4-count${i}`); await p.until("Dub.state==='rec'&&$('.dline.on .when[data-go=\"1\"]')", 9000); await wait(250); if (i !== 1) await p.shot(`d5-rec${i}`); }
       ok(`${p.name} سجل الجملة ${n}`, await p.until(`S.me.takes[${n}]`, 14000));
       if (k === 0) { ok(`${p.name} يسمع نفسه`, await p.until("Dub.state==='mine'", 4000)); if (i !== 1) await p.shot(`d6-mine${i}`); }
     }
@@ -127,6 +127,14 @@ open(out, async ({ page, ok, wait, errors }) => {
     const m = await p.ev("const L=CATALOG.CLIPS.find(c=>c.id==='robot').lines.filter(l=>l.c<3);return L.map(l=>+Math.max(0,...log.filter(x=>x[0]>l.s&&x[0]<l.e+.3).map(x=>x[1])).toFixed(2))");
     ok(`${p.name} سمع كل الجمل المدبلجة`, m.every((x) => x > 0.05), JSON.stringify(m));
     const drift = await p.ev('return Math.max(...log.filter(x=>x[0]>1&&x[0]<21).map(x=>Math.abs(x[0]-x[2])))'); ok(`${p.name} الصورة لا تتأخر`, drift < 0.6, drift.toFixed(2));
+  }
+  // تداخل الأصوات: ندبلج كل الجمل بتسجيل صامت، فكل ما يبقى داخل الجملة من كلام هو صوت الممثل الأصلي
+  if (!live) {
+    const left = await a.ev(`const out={};const band=async(c,takes)=>{const song=await Studio.song(c);const o=new OfflineAudioContext(1,Math.ceil(c.dur*16000),16000);const h=new BiquadFilterNode(o,{type:'highpass',frequency:350});h.connect(new BiquadFilterNode(o,{type:'highpass',frequency:350})).connect(o.destination);Studio.wire(o,h,{clip:c,song,takes,now:0,p:0,to:c.dur});return (await o.startRendering()).getChannelData(0)};
+      const rms=(x,s,e)=>{let n=0;for(let i=Math.round(s*16000);i<e*16000;i++)n+=x[i]*x[i];return Math.sqrt(n/((e-s)*16000))};
+      for(const c of CATALOG.CLIPS){const list=c.lines.map((l,n)=>({l,n})).filter(x=>!x.l.x).map(({l,n})=>({n,buf:Studio.ctx.createBuffer(1,Math.round((l.e-l.s+.4)*32000),32000)}));const [x,y]=[await band(c,[]),await band(c,list)];
+      out[c.id]=Math.max(...list.filter(t=>c.lines[t.n].k).map(t=>{const l=c.lines[t.n];return 20*Math.log10((rms(y,l.s,l.e)+1e-6)/(rms(x,l.s,l.e)+1e-6))}),-99);}return out`);
+    ok('لا يبقى صوت الممثل تحت التسجيل', Object.values(left).every((x) => x < -18), JSON.stringify(Object.fromEntries(Object.entries(left).map(([k, v]) => [k, Math.round(v)]))));
   }
   await wait(300); await both('d11-best');
   // الفيديو المحمّل: يفتح، وفيه صورة وصوت بنفس طول المشهد، وصوته غير متأخر

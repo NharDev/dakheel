@@ -2,12 +2,14 @@
 /**
  * node tools/dub/build.js <مجلد الملفات الأصلية> [رقم مشهد…] : يقص المقاطع إلى public/dub ويكتب src/clips.js
  * كل ملف = لقطة ثابتة للراوي (PRE) + المشهد + لقطة ثابتة للمعلّق والإعلان (POST). وتُقص الزوائد عند العرض إن لم يأخذها أحد.
+ * بلا قص، لتحديث النصوص والنبرات فقط:  node tools/dub/build.js - none
  * ملف الصوت ستيريو: اليسار الصوت كاملًا، واليمين الخلفية وحدها (ما ليس في منتصف الصوت، ومعه الدمدمة) لتبقى وقت كلام اللاعب.
  */
 const { execFile } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const list = require('./list');
+const tones = require('./tones');
 const raw = process.argv[2];
 const only = process.argv.slice(3);
 const root = path.join(__dirname, '../..');
@@ -17,6 +19,24 @@ const ff = (...a) => new Promise((ok, no) => execFile('ffmpeg', ['-hide_banner',
 const r2 = (n) => Math.round(n * 100) / 100;
 const PRE = 6;
 const POST = 10;
+
+/** نطاق الكلام من قناة واحدة، علوّه كل 25 مللي ثانية. */
+const speech = (file, ch) => new Promise((ok, no) => execFile('ffmpeg', ['-v', 'error', '-i', file, '-af', `pan=mono|c0=c${ch},highpass=f=300,highpass=f=300,lowpass=f=3400`, '-ar', '8000', '-f', 's16le', '-'], { maxBuffer: 1e9, encoding: 'buffer' }, (e, b) => {
+  if (e) return no(e);
+  const r = [];
+  for (let i = 0; i + 400 <= b.length; i += 400) { let s = 0; for (let j = 0; j < 400; j += 2) s += b.readInt16LE(i + j) ** 2; r.push(20 * Math.log10(1 + Math.sqrt(s / 200))); }
+  return ok(r);
+}));
+/** هل في الخلفية صوت الممثل نفسه؟ نعم إذا كانت مسموعة وتعلو وتنخفض مع كلامه. */
+function leaks(full, bed, l) {
+  const cut = (x) => x.slice(Math.round(l.s * 40), Math.round(l.e * 40));
+  const [a, b] = [cut(full), cut(bed)];
+  const mean = (x) => x.reduce((n, v) => n + v, 0) / x.length;
+  const [ma, mb] = [mean(a), mean(b)];
+  let [xy, xx, yy] = [0, 0, 0];
+  a.forEach((v, i) => { xy += (v - ma) * (b[i] - mb); xx += (v - ma) ** 2; yy += (b[i] - mb) ** 2; });
+  return mb - ma > -30 && xy / Math.sqrt(xx * yy + 1e-9) > 0.25;
+}
 
 async function make(c) {
   const src = path.join(raw, `${c.raw}.mkv`);
@@ -53,6 +73,9 @@ async function make(c) {
     { c: who('الإعلان'), s: r2(end + 5.1), e: r2(end + 9.7), en: '', ar: c.close[1], x: 'say' }
   ].sort((a, b) => a.s - b.s);
   lines.forEach((l, i) => { if (l.e <= l.s || (i && l.s < lines[i - 1].e - 0.001)) throw new Error(`${c.id}: «${l.ar}» تتداخل`); });
+  if (tones[c.id].length !== lines.length) throw new Error(`${c.id}: النبرات ${tones[c.id].length} والجمل ${lines.length}`);
+  const [full, bed] = await Promise.all([speech(`${base}.m4a`, 0), speech(`${base}.m4a`, 1)]);
+  lines.forEach((l, i) => { l.t = tones[c.id][i]; if (l.x !== 'say' && leaks(full, bed, l)) l.k = 1; }); // k: لا نبقي من الخلفية إلا دمدمتها
   const v = require('crypto').createHash('md5').update(fs.readFileSync(`${base}.mp4`)).update(fs.readFileSync(`${base}.m4a`)).digest('hex').slice(0, 6);
   console.log(c.id, len, 's', lines.length, 'جمل', cast.length, 'أدوار', Math.round((fs.statSync(`${base}.mp4`).size + fs.statSync(`${base}.m4a`).size) / 1024), 'KB');
   return { id: c.id, name: c.name, from: c.from, by: 'الحقوق لأصحاب العمل', v, dur: r2(end + POST), from0: PRE, to0: r2(end), core: c.cast.length, cast, lines };

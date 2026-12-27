@@ -77,23 +77,39 @@ const Studio = {
       src.connect(split);
       split.connect(full, 0).connect(out);
       split.connect(bed, song.numberOfChannels > 1 ? 1 : 0).connect(out);
-      const { lines } = clip;
-      for (const n of [...new Set(done.map((t) => t.n))].sort((x, y) => x - y)) {
-        const l = lines[n];
-        if (l.e <= p) continue;
+      // low: دمدمة الخلفية وحدها، للجمل التي في خلفيتها صوت الممثل (k)
+      const low = new GainNode(ctx, { gain: 0 });
+      const cut = [1, 2].map(() => new BiquadFilterNode(ctx, { type: 'lowpass', frequency: 170 }));
+      split.connect(cut[0], song.numberOfChannels > 1 ? 1 : 0).connect(cut[1]).connect(low).connect(out);
+      const mix = (t, tc, ...v) => [full, bed, low].forEach((g, i) => g.gain.setTargetAtTime(v[i], at(t), tc));
+      const list = [...new Set(done.map((t) => t.n))].sort((x, y) => x - y);
+      for (const [i, n] of list.entries()) {
+        const l = clip.lines[n];
+        const end = Studio.until(clip, done, n);
+        if (end <= p) continue;
         // الراوي والأفكار فوق الأصل بعد خفضه، وغيرهم مكان الأصل
-        const [low, under] = l.x === 'say' ? [0.35, 0] : [0, 1];
-        full.gain.setTargetAtTime(low, at(l.s - 0.05), 0.015);
-        bed.gain.setTargetAtTime(under, at(l.s - 0.05), 0.015);
-        if (done.some((t) => t.n === n + 1) && lines[n + 1].s - l.e < 0.15) continue;
-        full.gain.setTargetAtTime(1, at(l.e), 0.03);
-        bed.gain.setTargetAtTime(0, at(l.e), 0.03);
+        mix(l.s - 0.1, 0.012, ...(l.x === 'say' ? [0.25, 0, 0] : l.k ? [0, 0, 1] : [0, 1, 0]));
+        // لا يرجع الأصلي حتى ينتهي تسجيل اللاعب، ولا بين جملتين متلاصقتين
+        const next = clip.lines[list[i + 1]];
+        if (!next || next.s - end > 0.25) mix(end, 0.03, 1, 0, 0);
       }
       src.start(at(0), Math.max(0, p), Math.max(0.05, to - Math.max(0, p)));
       nodes.push(src);
     }
-    for (const t of done) add(t.buf, new GainNode(ctx, { gain: 1 }), clip.lines[t.n].s);
+    for (const t of done) {
+      const g = new GainNode(ctx, { gain: 1 });
+      const end = Studio.until(clip, done, t.n);
+      g.gain.setTargetAtTime(0, at(end - 0.06), 0.02);
+      if (end > p) add(t.buf, g, clip.lines[t.n].s);
+    }
     return nodes;
+  },
+  /** متى ينتهي تسجيل الجملة: مع آخر صوته، ولا يدخل على الجملة التي بعدها. */
+  until(clip, done, n) {
+    const l = clip.lines[n];
+    const next = clip.lines[n + 1];
+    const len = Math.max(...done.filter((t) => t.n === n).map((t) => t.buf.duration));
+    return Math.min(l.s + len, next && next.s < l.s + len ? Math.max(l.e, next.s) : Infinity);
   }
 };
 
@@ -207,7 +223,7 @@ class Screen {
     paint(this.subs, '');
   }
   /** يقف على لقطة ساكنة. */
-  still(t) { this.stop(); this.video.currentTime = t; }
+  still(t) { this.stop(); this.video.currentTime = t; this.onpos?.(t); }
   /**
    * from و to بثواني المقطع. takes: [{ n, buf }]. sound: هل نسمع الأصلي. clock: ساعة خارجية تعطي الثانية الحالية.
    * subs: كيف تُكتب الجملة الحالية.
@@ -250,6 +266,7 @@ class Screen {
     if (p >= run.from) {
       if (v.paused) { v.currentTime = p; v.play().catch(() => {}); } else if (!v.seeking && Math.abs(v.currentTime - p) > 0.3) v.currentTime = p;
     }
+    this.onpos?.(p);
     if (run.ready && !run.heard && Studio.live()) { run.heard = true; this.sound(run, p); }
     if (run.subs) paint(this.subs, run.subs(this.clip.lines.findIndex((l) => p >= l.s - 0.1 && p < l.e + 0.25), p));
   }
@@ -287,9 +304,92 @@ const Dub = (() => {
     if (screen) return;
     el().innerHTML = '<div class="dhost"></div><div class="dside"><div class="dtop"></div><div class="dline"></div><div class="dbtns"></div></div>';
     screen = new Screen(part('dhost'));
+    const tl = document.createElement('div');
+    tl.className = 'tl';
+    $('.screen', el()).append(tl);
+    screen.onpos = guide;
   }
   const set = (s) => { state = s; el().dataset.state = s; draw(); };
-  function halt() { job++; $('.fill.go', el() || document)?.classList.remove('go'); if (screen) { screen.stop(); paint(screen.veil, ''); } state = ''; if (el()) el().dataset.state = ''; }
+  function halt() { job++; if (screen) { screen.stop(); paint(screen.veil, ''); } state = ''; if (el()) el().dataset.state = ''; }
+
+  // -------------------------------------------------------------- مؤشرات الكلام
+
+  const BARS = 56;
+  const shapes = new Map(); // `مشهد:جملة` -> علو الصوت الأصلي على طول الجملة
+  let track = ''; // المشهد والجمل التي رُسم لها شريط الوقت
+  /** علو الأصلي في الجملة، ومنه نعرف متى يتكلم ومتى يسكت. الأدوار الجديدة بلا أصل: كلام متصل. */
+  function shape(c, n) {
+    const k = `${c.id}:${n}`;
+    if (shapes.has(k)) return shapes.get(k);
+    const l = c.lines[n];
+    let v = Array.from({ length: BARS }, (_, i) => (i < 2 || i > BARS - 4 ? 0.06 : 0.45 + 0.15 * Math.sin(i * 1.7)));
+    if (!l.x) {
+      Studio.song(c).then((song) => {
+        const x = song.getChannelData(0);
+        const step = ((l.e - l.s) * song.sampleRate) / BARS;
+        const raw = Array.from({ length: BARS }, (_, i) => { let s = 0; const a = Math.round(l.s * song.sampleRate + i * step); for (let j = 0; j < step; j += 4) s += (x[a + j] || 0) ** 2; return Math.sqrt(s / (step / 4)); });
+        const [lo, hi] = [Math.min(...raw), Math.max(...raw, 0.001)];
+        shapes.set(k, raw.map((y) => Math.max(0.06, (y - lo * 0.8) / (hi - lo * 0.8))));
+        draw();
+      }).catch(() => {});
+      return v;
+    }
+    shapes.set(k, v);
+    return v;
+  }
+  const LOUD = 0.2;
+  const clock = (n) => `${Math.floor(n / 60)}:${(n % 60).toFixed(1).padStart(4, '0')}`;
+  /** شريط المشهد كله على الفيديو: كل جملة مكانها، وجملي ملوّنة. */
+  function strip(c) {
+    const mine = S.me.lines || [];
+    const [from, to] = spanOf(c, mine.map((n) => c.lines[n]));
+    const k = `${c.id}${mine.join()}`;
+    const box = $('.tl', el());
+    if (track !== k) {
+      track = k;
+      const pc = (t) => `${(((t - from) / (to - from)) * 100).toFixed(2)}%`;
+      box.innerHTML = `<div class="tlt"><b></b><span dir="ltr"></span></div><div class="tlb">${c.lines.map((l, n) => (l.x && !mine.includes(n) ? '' : `<i class="${mine.includes(n) ? 'my' : ''}${l.x === 'fx' ? ' fx' : ''}" data-n="${n}" style="right:${pc(l.s)};width:calc(${pc(l.e)} - ${pc(l.s)})"></i>`)).join('')}<u></u></div>`;
+    }
+    return { box, from, to };
+  }
+  /** يعمل مع كل لقطة: أين وصلنا في المشهد وفي الجملة، وأي كلمة الآن، وهل أحكي أم أسكت. */
+  function guide(p) {
+    if (!S || S.phase !== 'act' || !screen.clip || !S.round.teams) return;
+    const c = screen.clip;
+    const { box, from, to } = strip(c);
+    const mine = S.me.lines || [];
+    $('u', box).style.right = `${Math.min(100, Math.max(0, ((p - from) / (to - from)) * 100))}%`;
+    $('span', box).textContent = `${clock(Math.max(0, p - from))} / ${clock(to - from)}`;
+    const now = c.lines.findIndex((l, n) => p >= l.s - 0.02 && p < l.e && (!l.x || mine.includes(n)));
+    const next = mine.find((n) => c.lines[n].s > p);
+    $('b', box).textContent = mine.includes(now) ? `دورك الآن: ${c.cast[c.lines[now].c]}` : next !== undefined && state === 'all' ? `دورك بعد ${Math.ceil(c.lines[next].s - p)} ث` : now >= 0 ? c.cast[c.lines[now].c] : '';
+    box.querySelectorAll('i').forEach((i) => { i.classList.toggle('now', +i.dataset.n === (state === 'all' ? now : mine[at])); i.classList.toggle('has', has(+i.dataset.n)); });
+    const line = part('dline');
+    if (S.me.fin || !mine.length || !$('.wave', line)) return;
+    const n = myLine();
+    const l = c.lines[n];
+    const f = (p - l.s) / (l.e - l.s);
+    const v = shape(c, n);
+    const i = Math.floor(f * BARS);
+    const live = ['listen', 'rec', 'mine'].includes(state);
+    line.classList.toggle('on', state === 'rec');
+    line.querySelectorAll('.wave i').forEach((x, j) => x.classList.toggle('past', live && j <= i));
+    $('.wave u', line).style.right = `${Math.min(100, Math.max(0, live ? f * 100 : 0))}%`;
+    // الكلمات تمشي مع كمية الصوت لا مع الوقت، فتقف حين يسكت الممثل
+    const voice = v.map((x) => (x > LOUD ? x : 0));
+    const all = voice.reduce((a, x) => a + x, 0) || 1;
+    const said = live ? voice.slice(0, Math.max(0, i + 1)).reduce((a, x) => a + x, 0) / all : -1;
+    const words = [...line.querySelectorAll('.words span')];
+    const size = words.reduce((a, w) => a + w.textContent.length, 0);
+    let sum = 0;
+    words.forEach((w) => { const a = sum / size; sum += w.textContent.length; w.classList.toggle('past', said >= sum / size); w.classList.toggle('now', said > 0 && said >= a && said < sum / size); });
+    const talk = voice.slice(Math.max(0, i), i + 3).some(Boolean);
+    const first = v.findIndex((x) => x > LOUD);
+    const cue = $('.when', line);
+    const say = state === 'count' ? 'استعد' : state !== 'rec' ? '' : i >= BARS || (i > first && !voice.slice(i).some(Boolean)) ? 'خلصت الجملة' : talk ? 'احكِ الآن' : i < first ? 'استنى' : 'وقفة قصيرة';
+    if (cue.textContent !== say) cue.textContent = say;
+    cue.dataset.go = say === 'احكِ الآن' ? '1' : '';
+  }
 
   // -------------------------------------------------------------- التسجيل
 
@@ -335,15 +435,12 @@ const Dub = (() => {
     for (const k of [3, 2, 1]) { paint(screen.veil, `<b class="count">${k}</b>`); Sfx.play('tick'); await nap(600); if (ended()) return; }
     paint(screen.veil, '<b class="onair">تسجيل</b>');
     set('rec');
-    el().style.setProperty('--len', `${l.e - l.s}s`);
     const len = l.e - l.s + 0.4;
     const run = { from: l.s, to: Math.min(c.dur, l.e + 0.4), sound: false, onend: () => {} };
     await screen.play(run);
     if (ended()) return;
     if (!Recorder.on) { halt(); set(''); toast('انقطع المايك. جرّب مرة ثانية.'); return; }
     Recorder.start();
-    const bar = $('.fill', el());
-    if (bar) bar.classList.add('go');
     await nap(len * 1000 + 120);
     if (ended()) return;
     halt();
@@ -401,7 +498,8 @@ const Dub = (() => {
     const roles = [...new Set(l1.map((x) => c.lines[x].c))];
     paint(part('dtop'), `<div class="role1"><small>${roles.some((x) => x >= c.core) ? 'دورك' : roles.length > 1 ? 'شخصياتك' : 'شخصيتك'}</small><b>${roles.map((x) => `<span class="${x === l.c ? 'now1' : ''}">${esc(c.cast[x])}</span>`).join('')}</b></div>
       <div class="dots">${l1.map((x, i) => `<button type="button" data-act="dubgo" data-i="${i}" data-k="dg${i}" class="${has(x) ? 'has' : ''}" aria-current="${i === at}" aria-label="الجملة ${i + 1}${has(x) ? '، مسجلة' : ''}"${busy ? ' disabled' : ''}>${has(x) ? icon('check') : i + 1}</button>`).join('')}</div>`);
-    paint(part('dline'), `<div class="fill"></div>${lineText(l)}${l.x ? `<small>${l.x === 'fx' ? 'اعمل هذا الصوت بتمّك أو بأي شيء حولك' : 'هذا دور جديد كتبناه للمشهد. اقرأه بأسلوبك.'}</small>` : ''}<em>${secs(l.e - l.s)}</em>`);
+    paint(part('dline'), `<div class="cue"><span class="tone">النبرة: <b>${esc(l.t)}</b></span><b class="when"></b><em>${secs(l.e - l.s)}</em></div><p class="words${l.x === 'fx' ? ' fxline' : ''}">${l.ar.split(' ').map((w) => `<span>${esc(w)}</span>`).join(' ')}</p>${l.en ? `<small dir="ltr">${esc(l.en)}</small>` : ''}${l.x ? `<small>${l.x === 'fx' ? 'اعمل هذا الصوت بتمّك أو بأي شيء حولك' : 'هذا دور جديد كتبناه للمشهد. اقرأه بأسلوبك.'}</small>` : ''}<div class="wave">${shape(c, n).map((x) => `<i style="height:${Math.round(8 + x * 92)}%"></i>`).join('')}<u></u></div>`);
+    if (!screen.run) guide(state === 'count' || !state ? l.s : l.e);
     const last = at === l1.length - 1;
     const missing = l1.findIndex((x) => !has(x));
     const next = done === l1.length ? btn('dubfin', 'check', 'خلّصت', 'solid', 'data-on="1"') : has(n) || !last ? btn('dubgo', 'next', 'الجملة التالية', has(n) ? 'solid' : 'ghost', `data-i="${has(n) && last ? missing : (at + 1) % l1.length}"`) : '';

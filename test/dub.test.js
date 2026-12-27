@@ -31,6 +31,7 @@ test('المقاطع: 15 على الأقل، وكل جملة داخل المقط
       assert.ok(l.s >= last - 0.001 && l.e > l.s && l.e <= c.dur + 0.01, `${c.id}: ${l.en}`);
       assert.ok((l.en || l.x) && l.ar && c.cast[l.c], c.id);
       assert.equal(!!l.x, l.c >= c.core, c.id);
+      assert.ok(l.t, `${c.id}: بلا نبرة: ${l.ar}`);
       assert.ok(l.e - l.s <= 9, `${c.id}: ${l.ar}`);
       last = l.e;
     }
