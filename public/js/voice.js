@@ -276,7 +276,7 @@ const Voice = (() => {
       const low = new BiquadFilterNode(ctx, { type: 'lowpass', frequency: 7200 });
       const node = new AudioWorkletNode(ctx, 'capture', { numberOfOutputs: 0 });
       end.connect(low).connect(node);
-      node.port.onmessage = ({ data }) => { if (g === mic) onFrame(data); };
+      node.port.onmessage = ({ data }) => { if (g === (mic || probe)) api.ontake?.(data); if (g === mic) onFrame(data); };
       stream.getAudioTracks()[0].onended = () => { if (g === mic) { api.onnotice?.('انفصل المايك، نعيد وصله.'); api.apply('mic'); } };
       return g;
     } catch (e) { dispose(g); throw e; }
@@ -299,6 +299,7 @@ const Voice = (() => {
   }
 
   // التشغيل وتغيير الإعدادات بالدور، كي لا يُفتح مايكان معًا
+  let armed = false; // المايك مفتوح للدوبلاج
   let probe = null; // تجربة المايك من الإعدادات وهو مغلق في الروم
   let line = Promise.resolve();
   const inLine = (fn) => { const r = line.then(fn); line = r.catch(() => {}); return r; };
@@ -348,7 +349,7 @@ const Voice = (() => {
   const sink = (a) => { if (api.canPickOut) a.setSinkId(Prefs.sound.out).catch(() => a.setSinkId('').catch(() => {})); };
   api.devices = async () => (navigator.mediaDevices?.enumerateDevices ? navigator.mediaDevices.enumerateDevices().catch(() => []) : []);
   navigator.mediaDevices?.addEventListener?.('devicechange', () => { setOut(); api.ondevices?.(); });
-  Object.defineProperty(api, 'testing', { get: () => !!probe || !!(mic && mic.tested) });
+  Object.defineProperty(api, 'testing', { get: () => (!!probe && !armed) || !!(mic && mic.tested) });
   api.test = (on) => inLine(async () => {
     if (!on) {
       api.monitor(false);
@@ -359,6 +360,12 @@ const Voice = (() => {
     if (mic) mic.tested = true; else if (!probe) probe = await build();
     return true;
   });
+  /** للدوبلاج: يفتح المايك للتسجيل وحده، ولا يصل صوته إلى الروم. */
+  api.ontake = null;
+  api.arm = () => inLine(async () => { if (!mic && !probe) { probe = await build(); armed = true; } });
+  api.disarm = () => inLine(async () => { if (armed && probe) { dispose(probe); probe = null; } armed = false; });
+  /** كم مقطعًا (40 مللي ثانية) يسبق فيها الالتقاط الكلام: العزل الذكي أبطأ. */
+  api.lag = () => ((mic || probe)?.engine === 'dfn3' ? 3 : 1);
   api.monitor = (on) => {
     const g = mic || probe;
     if (!g) return;

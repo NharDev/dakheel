@@ -6,9 +6,10 @@
  */
 const crypto = require('crypto');
 const makeMore = require('./more');
+const makeDub = require('./dub');
 const { QUIPS, WHOS, TABOO, SPY, DRAW, FIBS, STOP, RATHER } = require('./packs');
 
-const KINDS = ['quip', 'who', 'taboo', 'spy', 'draw', 'fib', 'stop', 'rather', ...makeMore.KINDS];
+const KINDS = ['quip', 'who', 'taboo', 'spy', 'draw', 'fib', 'stop', 'rather', ...makeMore.KINDS, 'dub'];
 const QUEUED = ['taboo', 'draw']; // كل دور فيها للاعب واحد، والأدوار في طابور
 const HURRY_MS = 12_000;
 const INK_MAX = 60_000;
@@ -43,6 +44,8 @@ module.exports = ({ emit, byId, present, setPhase, log, startTurns, err, OK, fx 
 
   const more = makeMore({ MIN, RESULT_MS, plain, byId, present, setPhase, err, OK, fx, give, draw, any, shuffle, uid, cancel, onOf, tally });
 
+  const dub = makeDub({ MIN, setPhase, err, OK, fx, give, any, uid, cancel, onOf, tally });
+
   function start(room, list) {
     room.queue = [];
     for (let i = 0; QUEUED.includes(room.mode) && i < room.opts.rounds; i++) room.queue.push(...shuffle(list.map((p) => p.id)));
@@ -66,6 +69,7 @@ module.exports = ({ emit, byId, present, setPhase, log, startTurns, err, OK, fx 
     if (!again) room.no += 1;
     const r = room.round = { id: uid(), kind: room.mode, ids, names: new Map(list.map((p) => [p.id, p.name])), answers: new Map(), votes: new Map(), ready: new Set(), order: [], points: {}, void: '' };
     if (more.is(room.mode)) more.begin(room, r);
+    else if (room.mode === 'dub') dub.begin(room, r);
     else if (room.mode === 'quip') {
       r.prompt = draw(room, QUIPS).replace('{p}', any(list).name);
       setPhase(room, 'write', room.opts.write * 1000);
@@ -154,6 +158,7 @@ module.exports = ({ emit, byId, present, setPhase, log, startTurns, err, OK, fx 
     const r = room.round;
     if (!r) return false;
     if (more.is(r.kind)) return more.settle(room, force);
+    if (r.kind === 'dub') return dub.settle(room, force);
     const on = onOf(room);
     const { phase } = room;
     if (phase === 'roles') { if (force) startTurns(room, shuffle([...r.ids])); return !!force; }
@@ -200,6 +205,7 @@ module.exports = ({ emit, byId, present, setPhase, log, startTurns, err, OK, fx 
     const r = room.round;
     if (room.phase !== 'vote' || !r.ids.includes(p.id) || typeof d.id !== 'string') return null;
     if (more.is(r.kind)) return more.vote(room, p, d);
+    if (r.kind === 'dub') return dub.vote(room, p, d);
     if (r.kind === 'quip') { const id = r.order[d.id]; if (!/^\d+$/.test(d.id) || !id || id === p.id) return null; }
     else if (r.kind === 'rather') { if (!['a', 'b'].includes(d.id)) return null; }
     else if (r.kind === 'fib') { if (!/^\d+$/.test(d.id) || !r.list[d.id] || r.list[d.id].by.includes(p.id)) return null; }
@@ -307,6 +313,7 @@ module.exports = ({ emit, byId, present, setPhase, log, startTurns, err, OK, fx 
     r.ids = r.ids.filter((x) => x !== id);
     r.votes.delete(id); r.ready.delete(id);
     if (more.is(r.kind)) { if (!r.seats) r.answers.delete(room.phase === 'write' ? id : ''); more.drop(room, id); return; }
+    if (r.kind === 'dub') { dub.drop(room, id); return; }
     if (room.phase === 'write') r.answers.delete(id);
     if (r.kind !== 'quip') for (const [k, v] of r.votes) if (v === id) r.votes.delete(k);
     if (r.kind === 'spy' && r.spy === id && room.phase !== 'guess') return cancel(room, 'خرج الجاسوس من الروم، فأُلغيت الجولة.');
@@ -323,6 +330,7 @@ module.exports = ({ emit, byId, present, setPhase, log, startTurns, err, OK, fx 
     const votes = [...r.votes];
     const v = { id: r.id, kind: r.kind, void: phase === 'result' ? r.void : '', total: room.total, points: over ? r.points : {}, prompt: r.prompt || '' };
     if (more.is(r.kind)) return more.view(room, v);
+    if (r.kind === 'dub') return dub.view(room, v);
     if (r.kind === 'quip' && (over || phase === 'vote')) {
       v.answers = r.order.map((id, i) => ({ k: String(i), text: r.answers.get(id), ...(over ? { id, name: name(id), by: votes.filter(([, to]) => to === String(i)).map(([x]) => name(x)) } : {}) }));
       if (over) v.answers.sort((a, b) => b.by.length - a.by.length);
@@ -353,6 +361,7 @@ module.exports = ({ emit, byId, present, setPhase, log, startTurns, err, OK, fx 
     const r = room.round;
     if (!r.ids.includes(me.id)) return {};
     if (more.is(r.kind)) return more.mine(room, me);
+    if (r.kind === 'dub') return dub.mine(room, me);
     if (r.kind === 'quip') return { answer: r.answers.get(me.id) || '', own: String(r.order.indexOf(me.id)) };
     if (r.kind === 'spy') { const spy = me.id === r.spy; return { spy, word: spy ? '' : r.word, options: spy && room.phase === 'guess' ? r.options : [] }; }
     if (r.kind === 'fib') return { answer: r.answers.get(me.id) || '', own: String(r.list.findIndex((x) => x.by.includes(me.id))) };
@@ -364,6 +373,6 @@ module.exports = ({ emit, byId, present, setPhase, log, startTurns, err, OK, fx 
   /** رسومات «تلفون خربان» محفوظة مع الجولة، وتُطلب بالرقم. */
   const art = (room, id) => (room.round && room.round.art && room.round.art.get(id)) || '';
   const myInk = (room, p) => (room.mode === 'phone' ? (more.pad(room, p) || { ink: [] }).ink : room.round.ink || []);
-  return { art, myInk, takes: (room) => more.is(room.mode), take: more.take, is, fill, badFib, ink, mayTalk, openVote, start, next, settle, vote, guess, pass, burn, drop, view, mine };
+  return { dub, art, myInk, takes: (room) => more.is(room.mode), take: more.take, is, fill, badFib, ink, mayTalk, openVote, start, next, settle, vote, guess, pass, burn, drop, view, mine };
 };
-Object.assign(module.exports, { KINDS, MIN, plain, starts });
+Object.assign(module.exports, { CLIPS: makeDub.CLIPS, KINDS, MIN, plain, starts });

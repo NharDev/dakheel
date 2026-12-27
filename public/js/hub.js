@@ -21,7 +21,7 @@ function minutes(mode, n, o = DEFS[mode]) {
   const s = {
     odd: () => r * (w + o.turn * n * 0.8 + t + v + 20), quip: () => r * (w + v + 15), who: () => r * (v + 8), taboo: () => r * n * (o.act + 12), spy: () => r * (o.turn * n * 0.8 + t + v + 25),
     draw: () => r * n * (o.act * 0.7 + 10), fib: () => r * (w + v + 15), stop: () => r * (w + v + 15), rather: () => r * (v + 8), story: () => r * (n * o.write * 0.9 + n * n * 4 + v + 10),
-    phone: () => r * (n * (o.write + o.act) * 0.4 + n * n * 4 + v + 10), whose: () => r * (w + n * (v + 8)), cards: () => r * (w + v + 12), bomb: () => r * (o.act * 0.7 + 8), mafia: () => Math.max(2, n / 2.5) * (o.night + t + v + 35)
+    phone: () => r * (n * (o.write + o.act) * 0.4 + n * n * 4 + v + 10), whose: () => r * (w + n * (v + 8)), cards: () => r * (w + v + 12), bomb: () => r * (o.act * 0.7 + 8), dub: () => r * (o.vote * 1.2 + o.act * 0.8 + 38 + 20), mafia: () => Math.max(2, n / 2.5) * (o.night + t + v + 35)
   }[mode]();
   return Math.max(1, Math.round(s / 60));
 }

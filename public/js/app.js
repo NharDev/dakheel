@@ -1,4 +1,4 @@
-/* global firstTime, liveDialog, liveArgs:writable, altOn, boardOpen, gifImg, Easel, Stats, CATALOG, Art, PFPS, Voice, Sfx, Prefs, Admin, mafiaScreens, party, nextGame, stage, joke, flyMeme, MEMES */
+/* global Dub, firstTime, liveDialog, liveArgs:writable, altOn, boardOpen, gifImg, Easel, Stats, CATALOG, Art, PFPS, Voice, Sfx, Prefs, Admin, mafiaScreens, party, nextGame, stage, joke, flyMeme, MEMES */
 const { PHASES, MODES, OPTS, ROLES, CATS, MAX } = CATALOG;
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -204,7 +204,7 @@ function quit(text) {
   store.del('session', sessionStorage);
   if ($('#dlg').open) $('#dlg').close();
   $('#splash').hidden = true;
-  $('#board').hidden = $('#easel').hidden = $('#gifs').hidden = true;
+  $('#board').hidden = $('#easel').hidden = $('#dub').hidden = $('#gifs').hidden = true;
   history.replaceState(null, '', '/');
   document.title = 'مين الدخيل؟';
   document.body.classList.remove('offline', 'updating', 'sideopen');
@@ -230,6 +230,7 @@ const on = {
     history.replaceState(null, '', `/s/${d.code}`);
     if (wantMic) say('mic', { on: true });
     Easel.forget();
+    Dub.resend();
     Voice.rejoin();
     if (d.soon) watchMove();
   },
@@ -302,7 +303,7 @@ let memesOpen = false;
 let homeMode = MODES[store.get('mode')] ? store.get('mode') : 'odd';
 const homeFace = () => { const s = store.get('style') || {}; return face({ look: myLook, pic: s.pic, frame: s.frame }); };
 const MODE_TEXT = { odd: 'سؤال للكل، وسؤال مختلف لواحد', draw: 'ارسم والباقي يخمّن', fib: 'اكذب، واكشف الحقيقة', stop: 'ست كلمات بنفس الحرف', rather: 'خياران، والأغلبية تربح', quip: 'اكتب، والأضحك يفوز', who: 'صوّتوا على بعض', taboo: 'اشرحها بلا كلمات ممنوعة', spy: 'الكل يعرف الكلمة إلا واحد', mafia: 'ليل وقتل ونقاش وتصويت', story: 'كل واحد يكمّل قصة غيره', phone: 'اكتب، ارسم، خمّن، واضحك', whose: 'اعترافات بلا أسماء', cards: 'بطاقات مضحكة وحكم', bomb: 'كلمة بسرعة قبل ما تنفجر' };
-const MODE_ICON = { odd: 'people', draw: 'pen', fib: 'mask', stop: 'grid', rather: 'split', quip: 'meme', who: 'hand1', taboo: 'taboo', spy: 'spy', mafia: 'mafia', story: 'book', phone: 'phone', whose: 'quill', cards: 'cards', bomb: 'bomb' };
+const MODE_ICON = { odd: 'people', draw: 'pen', fib: 'mask', stop: 'grid', rather: 'split', quip: 'meme', who: 'hand1', taboo: 'taboo', spy: 'spy', mafia: 'mafia', story: 'book', phone: 'phone', whose: 'quill', cards: 'cards', bomb: 'bomb', dub: 'film' };
 /**
  * جدار الصور خلف الصفحة الأولى، يتحرك بلا نهاية: كل صف نسختان متطابقتان،
  * فحين تخرج الأولى تكون الثانية في مكانها تمامًا ولا يظهر أي قطع.
@@ -328,7 +329,7 @@ function wall() {
   }).join('');
 }
 addEventListener('resize', () => { if (!$('#home').hidden) wall(); });
-const TAGS = ['خمس عشرة لعبة بالصوت مع أصحابك. افتح روم، أرسل الرابط، والعبوا.', 'الساكت من أول الجولة؟ مشبوه.', 'صاحبك اللي بيقول «والله مو أنا» هو.', 'هون الصداقات بتنتهي بتصويت.', 'لا تثق بحدا صورته حمامة.'];
+const TAGS = ['ست عشرة لعبة بالصوت مع أصحابك. افتح روم، أرسل الرابط، والعبوا.', 'الساكت من أول الجولة؟ مشبوه.', 'صاحبك اللي بيقول «والله مو أنا» هو.', 'هون الصداقات بتنتهي بتصويت.', 'لا تثق بحدا صورته حمامة.'];
 setInterval(() => { const t = $('#tag'); if (t) { t.dataset.n = (+t.dataset.n + 1) % TAGS.length; t.textContent = TAGS[t.dataset.n]; t.style.animation = 'none'; void t.offsetWidth; t.style.animation = ''; } }, 5000);
 function home(code = (/^\/s\/([A-Za-z0-9]+)/.exec(location.pathname) || [])[1]) {
   $('#room').hidden = true;
@@ -369,6 +370,7 @@ function render() {
   bar();
   live();
   Easel.sync();
+  Dub.sync();
   Reader.tick();
   Stats.watch();
   liveDialog();
@@ -397,7 +399,7 @@ function queue() {
 }
 
 /** بعض الألعاب تستعمل المرحلة نفسها لفعل آخر. */
-const phaseName = () => ({ phonewrite: S.me.task === 'draw' ? 'الرسم' : '', cardswrite: 'اختيار البطاقة', cardsvote: 'الحكم', whoseread: 'الكشف', whosevote: 'التخمين', bombact: 'القنبلة' }[S.mode + S.phase] || PHASES[S.phase]);
+const phaseName = () => ({ phonewrite: S.me.task === 'draw' ? 'الرسم' : '', cardswrite: 'اختيار البطاقة', cardsvote: 'الحكم', whoseread: 'الكشف', whosevote: 'التخمين', bombact: 'القنبلة', dubact: 'التسجيل', dubread: 'العرض', dubvote: S.round && S.round.stage === 'pick' ? 'اختيار المشهد' : '' }[S.mode + S.phase] || PHASES[S.phase]);
 /** رأس المرحلة: رقم الجولة واسم المرحلة والوقت. */
 const head = (note = '') => `<div class="qhead"><span>${S.mode === 'mafia' ? (S.round.day ? `اليوم ${S.round.day}` : '') : `${['taboo', 'draw'].includes(S.mode) ? 'الدور' : 'الجولة'} ${S.no} من ${S.round.total || S.opts.rounds}`}</span><b>${phaseName()}</b>${S.endsAt ? `<time data-end="${S.endsAt}" data-total="1"></time>` : `<span>${note || 'بلا وقت'}</span>`}</div>`;
 const LABEL = { mafia: ['عدد المافيا', (n) => n || 'تلقائي'], night: ['مدة الليل', (n) => `${n} ث`], turn: ['دور كل لاعب في الكلام', (n) => (n ? `${n} ث` : 'بدون')], last: ['الكلمة الأخيرة', (n) => (n ? `${n} ث` : 'بدون')], act: ['وقت الشرح', (n) => `${n} ث`], rounds: ['عدد الجولات', (n) => n], write: ['وقت الكتابة', (n) => `${n} ث`], talk: ['وقت النقاش', (n) => (n ? `${n / 60} د` : 'مفتوح')], vote: ['وقت التصويت', (n) => `${n} ث`] };
@@ -485,7 +487,7 @@ function play() {
 
 function seat(p) {
   const badge = p.silenced ? `<i class="bad" title="مكتوم">${icon('quiet')}</i>` : p.mic ? `<i title="المايك مفتوح">${icon('mic')}</i>` : '';
-  const line = !p.on ? 'غير متصل' : p.afk ? 'AFK' : S.mode === 'cards' && S.round && ['write', 'vote'].includes(S.phase) && p.id === S.round.judge ? 'الحكم' : S.mode === 'cards' && S.phase === 'vote' ? '' : S.mode === 'bomb' && S.phase === 'act' && p.in ? (p.id === S.round.star ? 'معه القنبلة' : '') : S.phase === 'write' && p.in ? (p.done ? (['story', 'phone', 'cards'].includes(S.mode) ? 'خلّص' : 'جاوب') : S.mode === 'cards' ? 'يختار' : S.mode === 'phone' && S.me.task === 'draw' ? 'يرسم' : 'يكتب') : S.phase === 'vote' && p.in ? (p.done ? 'خلّص' : 'يختار') : S.mode === 'draw' && S.phase === 'act' && p.in ? (p.id === S.round.star ? 'يرسم' : p.done ? 'عرفها' : 'يخمّن') : S.round && !p.in && S.phase !== 'end' ? 'يتفرج' : p.host ? 'المضيف' : '';
+  const line = !p.on ? 'غير متصل' : p.afk ? 'AFK' : S.mode === 'cards' && S.round && ['write', 'vote'].includes(S.phase) && p.id === S.round.judge ? 'الحكم' : S.mode === 'cards' && S.phase === 'vote' ? '' : S.mode === 'bomb' && S.phase === 'act' && p.in ? (p.id === S.round.star ? 'معه القنبلة' : '') : S.phase === 'write' && p.in ? (p.done ? (['story', 'phone', 'cards'].includes(S.mode) ? 'خلّص' : 'جاوب') : S.mode === 'cards' ? 'يختار' : S.mode === 'phone' && S.me.task === 'draw' ? 'يرسم' : 'يكتب') : S.phase === 'vote' && p.in ? (p.done ? 'خلّص' : 'يختار') : S.mode === 'draw' && S.phase === 'act' && p.in ? (p.id === S.round.star ? 'يرسم' : p.done ? 'عرفها' : 'يخمّن') : S.mode === 'dub' && S.phase === 'act' && p.in ? (p.done ? 'خلّص' : `سجّل ${S.round.got[p.id] || 0} من ${S.round.by.filter((l) => l.includes(p.id)).length}`) : S.round && !p.in && S.phase !== 'end' ? 'يتفرج' : p.host ? 'المضيف' : '';
   return `<button type="button" class="seat${p.on && !p.afk ? '' : ' away'}${['write', 'vote', 'act'].includes(S.phase) && p.done ? ' done' : ''}" data-act="person" data-id="${p.id}" data-k="p${p.id}" data-num="${p.num}">
     <span class="halo">${face(p)}${badge}</span><span class="plate">${nameTag(p, p.id === S.me.id ? ' (أنت)' : '')}${p.title ? `<em class="ttl">${esc(p.title)}</em>` : ''}<small>${line}</small></span></button>`;
 }
@@ -524,7 +526,7 @@ function voiceLine() {
   const now = byId(S.turn || (S.round && S.round.accused));
   const text = {
     free: 'صلاحية الأدمن: الكل يسمعك في كل وقت', open: 'الكلام مفتوح، والكل يسمعك', turn: S.phase === 'act' && !S.opts.quiet ? 'دورك، والكل يسمعك' : 'دورك، الكل يسمعك وحدك', mafia: 'تسمعك المافيا فقط', dead: S.me.in ? S.round.deal && S.round.deal.medium && S.phase === 'night' ? 'تسمع الكل، ويسمعك الأموات والوسيط' : 'تسمع الكل، ولا يسمعك إلا الأموات' : 'تتفرج، ولا يسمعك اللاعبون',
-    wait: now && S.phase === 'act' ? `يشرح ${esc(now.name)}، والتخمين كتابة` : now ? `يتكلم ${esc(now.name)}، انتظر` : 'انتظر دورك', closed: 'المايكات مقفلة في هذه المرحلة', muted: 'كتم المضيف صوتك', hush: 'كتمك الكاتم اليوم. لا تتكلم ولا تكتب، لكنك تصوّت'
+    wait: now && S.phase === 'act' ? `يشرح ${esc(now.name)}، والتخمين كتابة` : now ? `يتكلم ${esc(now.name)}، انتظر` : 'انتظر دورك', closed: S.mode === 'dub' && S.phase === 'act' ? 'لا أحد يسمعك. زر «سجّل صوتك» يفتح المايك وحده' : 'المايكات مقفلة في هذه المرحلة', muted: 'كتم المضيف صوتك', hush: 'كتمك الكاتم اليوم. لا تتكلم ولا تكتب، لكنك تصوّت'
   }[v];
   return `<p class="vline v-${v}"><i></i>${text}${Voice.on || !['open', 'turn', 'mafia', 'free'].includes(v) ? '' : '. مايكك مغلق'}</p>`;
 }
@@ -538,11 +540,11 @@ function bar() {
   const pass = S.phase === 'last' && S.me.voice === 'turn' ? btn('pass', 'check', 'أنهيت كلامي', 'solid') : '';
   const few = S.players.filter((p) => p.on && !p.afk).length < MODES[S.mode].min;
   const go = !h ? '' : S.phase === 'lobby' ? btn('start', 'next', 'ابدأ اللعبة', few ? 'go1' : 'solid go1', few ? 'disabled' : '') : S.phase === 'end' && S.up ? btn('gonext', 'next', `ابدأ ${MODES[S.up].name}`, 'solid go1') : '';
-  const label = { write: 'أنهِ الكتابة', turns: 'تخطَّ الدور', talk: 'ابدأ التصويت', roles: maf ? 'ابدأ الليل' : 'ابدأ التلميحات', act: S.mode === 'bomb' ? '' : 'أنهِ الدور', read: 'التالي', guess: 'أكمل', morning: 'ابدأ النقاش', out: 'أكمل', ...(maf ? {} : { vote: 'أنهِ التصويت' }) }[S.phase];
+  const label = { write: 'أنهِ الكتابة', turns: 'تخطَّ الدور', talk: 'ابدأ التصويت', roles: maf ? 'ابدأ الليل' : 'ابدأ التلميحات', act: S.mode === 'bomb' ? '' : S.mode === 'dub' ? 'أنهِ التسجيل' : 'أنهِ الدور', read: S.mode === 'dub' ? 'أنهِ العرض' : 'التالي', guess: 'أكمل', morning: 'ابدأ النقاش', out: 'أكمل', ...(maf ? {} : { vote: 'أنهِ التصويت' }) }[S.phase];
   const skip = h && label ? btn('skip', 'next', label) : '';
   const memes = S.me.chat ? btn('memes', 'meme', 'ميمز', memesOpen ? 'active' : '') : '';
   const strip = memes && memesOpen ? `<div class="memes">${MEMES.map((n) => `<button type="button" data-act="react" data-n="${n}" data-k="mm${n}" aria-label="أرسل ميم"><img src="/pfp/${n}.webp" alt=""></button>`).join('')}</div>` : '';
-  paint($('#bar'), `${strip}${voiceLine()}<div class="dock">${mic}${ready}${pass}${memes}${S.me.chat ? btn('board', 'sound', 'أصوات', boardOpen ? 'active' : '') : ''}${btn('side', 'chat', unread ? `المحادثة (${unread})` : 'المحادثة', 'sider')}</div>${go || skip ? `<div class="dock">${go}${skip}</div>` : ''}`);
+  paint($('#bar'), `${strip}${voiceLine()}<div class="dock">${S.mode === 'dub' && S.phase === 'act' ? '' : mic}${ready}${pass}${memes}${S.me.chat ? btn('board', 'sound', 'أصوات', boardOpen ? 'active' : '') : ''}${btn('side', 'chat', unread ? `المحادثة (${unread})` : 'المحادثة', 'sider')}</div>${go || skip ? `<div class="dock">${go}${skip}</div>` : ''}`);
 }
 
 /** ما يتغير بين رسائل السيرفر: العدّادات وهالة المتكلم وإرسال المسودة قبل انتهاء الوقت. */

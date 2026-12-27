@@ -16,13 +16,13 @@ const PORT = Number(process.env.PORT || 7880);
 const PUBLIC = path.join(__dirname, 'public');
 const TYPES = {
   '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
-  '.svg': 'image/svg+xml', '.png': 'image/png', '.webp': 'image/webp', '.txt': 'text/plain; charset=utf-8', '.xml': 'application/xml; charset=utf-8', '.json': 'application/json', '.wasm': 'application/wasm'
+  '.svg': 'image/svg+xml', '.png': 'image/png', '.webp': 'image/webp', '.txt': 'text/plain; charset=utf-8', '.xml': 'application/xml; charset=utf-8', '.json': 'application/json', '.wasm': 'application/wasm', '.mp4': 'video/mp4', '.m4a': 'audio/mp4'
 };
 // بصمة مفتاح الأدمن فقط. المفتاح نفسه في متصفح صاحب الموقع وحده.
 const ADMIN = process.env.ADMIN_HASH || '184067b84cb584a7a445f5bc145e37c7718d7cfa8a7f9434a1f50176309bbbe2';
 const isAdmin = (key) => crypto.timingSafeEqual(crypto.createHash('sha256').update(String(key || '')).digest(), Buffer.from(ADMIN, 'hex'));
 /** يتغير مع كل تحديث للواجهة، فيعرف المتصفح القديم أن هناك نسخة أحدث. */
-const FACTS = { PHASES: game.PHASES, MODES: game.MODES, GROUPS: game.GROUPS, DEFS: game.DEFS, PLAN_MAX: game.PLAN_MAX, OPTS: game.OPTS, FLAGS: game.FLAGS, ROLES: game.ROLES, TEAMS: game.TEAMS, CATS: game.CATS, MAX: game.MAX };
+const FACTS = { PHASES: game.PHASES, MODES: game.MODES, GROUPS: game.GROUPS, DEFS: game.DEFS, PLAN_MAX: game.PLAN_MAX, OPTS: game.OPTS, FLAGS: game.FLAGS, ROLES: game.ROLES, TEAMS: game.TEAMS, CATS: game.CATS, CLIPS: game.CLIPS, MAX: game.MAX };
 const BUILD = ['js', 'css'].flatMap((d) => fs.readdirSync(path.join(PUBLIC, d)).sort().map((f) => `${d}/${f}`)).concat('index.html')
   .reduce((h, f) => h.update(fs.readFileSync(path.join(PUBLIC, f))), crypto.createHash('md5').update(JSON.stringify(FACTS))).digest('hex').slice(0, 10);
 /** كل ملف له رقم من محتواه، فالتحديث ينزّل ما تغيّر فقط والباقي من ذاكرة المتصفح. */
@@ -60,6 +60,8 @@ const server = http.createServer((req, res) => {
   }
   const sketch = /^\/d\/([A-Z0-9]{5})\/([a-f0-9]{8})\.svg$/.exec(url);
   if (sketch) { const body = game.art(sketch[1], sketch[2]); return body ? send(res, 200, TYPES['.svg'], body, { 'Cache-Control': 'private, max-age=86400' }) : send(res, 404, TYPES['.txt'], 'غير موجود'); }
+  const take = /^\/v\/([A-Z0-9]{5})\/([a-f0-9]{8})$/.exec(url);
+  if (take) { const body = game.pcm(take[1], take[2]); return body ? send(res, 200, 'application/octet-stream', body, { 'Cache-Control': 'private, max-age=86400' }) : send(res, 404, TYPES['.txt'], 'غير موجود'); }
   if (url === '/js/catalog.js') return send(res, 200, TYPES['.js'], CATALOG, fresh(req, BUILD));
   if (url === '/robots.txt') return send(res, 200, TYPES['.txt'], `User-agent: *\nDisallow: /s/\nSitemap: ${origin(req)}/sitemap.xml\n`);
   if (url === '/sitemap.xml') return send(res, 200, TYPES['.xml'], `<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>${origin(req)}/</loc></url></urlset>`);
@@ -67,18 +69,36 @@ const server = http.createServer((req, res) => {
   if (url === '/' || url === '/index.html' || /^\/s\/[A-Za-z0-9]{1,8}\/?$/.test(url)) return send(res, 200, TYPES['.html'], PAGE);
   const file = path.join(PUBLIC, url);
   if (url.includes('\0') || !file.startsWith(PUBLIC + path.sep)) return send(res, 404, TYPES['.txt'], 'غير موجود');
-  serveFile(req, res, file, /^\/(vendor|pfp)\//.test(url) ? FOREVER : /^\/(js|css)\/[\w.-]+$/.test(url) && req.url.includes('?v=') ? fresh(req, tagOf(url)) : {});
+  serveFile(req, res, file, /^\/(vendor|pfp|dub)\//.test(url) ? FOREVER : /^\/(js|css)\/[\w.-]+$/.test(url) && req.url.includes('?v=') ? fresh(req, tagOf(url)) : {});
 });
 /** يُحفظ للأبد فقط إذا كان الرقم المطلوب هو رقم ملفنا: وقت التبديل قد يصل طلب النسخة الجديدة إلى القديمة. */
 function fresh(req, tag) { const v = /\?v=([a-f0-9]+)$/.exec(req.url); return v ? (v[1] === tag ? FOREVER : { 'Cache-Control': 'no-store' }) : {}; }
+
+/** الفيديو والصوت: سفاري لا يشغّلهما إلا إذا رد السيرفر على طلب جزء من الملف. */
+function media(req, res, file, size, type, extra) {
+  const m = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '');
+  let from = 0;
+  let to = size - 1;
+  if (m && (m[1] || m[2])) {
+    if (m[1]) { from = +m[1]; if (m[2]) to = Math.min(to, +m[2]); } else from = Math.max(0, size - m[2]);
+    if (from > to) { res.writeHead(416, { 'Content-Range': `bytes */${size}` }); return res.end(); }
+  }
+  res.writeHead(m ? 206 : 200, { 'Content-Type': type, 'X-Content-Type-Options': 'nosniff', 'Accept-Ranges': 'bytes', 'Content-Length': to - from + 1, ...(m ? { 'Content-Range': `bytes ${from}-${to}/${size}` } : {}), ...extra });
+  if (req.method === 'HEAD') return res.end();
+  const s = fs.createReadStream(file, { start: from, end: to });
+  s.on('error', () => res.destroy());
+  res.on('close', () => s.destroy());
+  return s.pipe(res);
+}
 
 /** الضغط مرة واحدة لكل ملف وخارج الخيط الرئيسي: ضغط ملف كبير مع كل طلب كان سيوقف الصوت عن كل الغرف. */
 const packed = new Map(); // الملف -> { mtime, body: وعد }
 async function serveFile(req, res, file, extra) {
   try {
-    const { mtimeMs } = await fs.promises.stat(file);
+    const { mtimeMs, size } = await fs.promises.stat(file);
     const ext = path.extname(file);
     const type = TYPES[ext] || 'application/octet-stream';
+    if (ext === '.mp4' || ext === '.m4a') return media(req, res, file, size, type, extra);
     if (ext === '.gz' || ext === '.png' || ext === '.webp' || !/\bgzip\b/.test(req.headers['accept-encoding'] || '')) return send(res, 200, type, await fs.promises.readFile(file), extra);
     let p = packed.get(file);
     if (!p || p.mtime !== mtimeMs) packed.set(file, p = { mtime: mtimeMs, body: fs.promises.readFile(file).then(gzip) });
