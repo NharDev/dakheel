@@ -99,6 +99,17 @@ test('التأقلم مع عدد كبير: فريقان، ولكل فريق عر
   expire(t.room); assert.equal(t.room.phase, 'vote'); assert.equal(t.v(0).round.stage, 'best');
 });
 
+test('إعادة التسجيل: رفع قديم وصل متأخرًا لا يحل محل الأحدث', () => {
+  const t = table(3, { ask: false }); pick(t, 'fatty');
+  const n = t.v(0).me.lines[0];
+  const send = (mark, v) => g.act(t.room, t.ps[0], 'take', { round: t.r().id, n, mark, pcm: Buffer.alloc(3200, v) });
+  assert.ok(send('aaaaaaaa.p1.1', 1).ok); assert.equal(t.v(0).me.takes[n], 'aaaaaaaa');
+  assert.ok(send('cccccccc.p1.3', 3).ok); assert.ok(send('bbbbbbbb.p1.2', 2).ok);
+  assert.equal(t.v(0).me.takes[n], 'cccccccc'); assert.equal(g.pcm(t.room.code, 'cccccccc')[0], 3); assert.equal(g.pcm(t.room.code, 'aaaaaaaa'), null);
+  assert.ok(send('dddddddd.p2.1', 4).ok); assert.equal(t.v(0).me.takes[n], 'dddddddd'); // فتح الصفحة من جديد
+  assert.ok(send('', 5).ok); assert.notEqual(t.v(0).me.takes[n], 'dddddddd');
+});
+
 test('بلا سؤال: التأقلم يبدأ وحده', () => {
   const t = table(3, { ask: false }); pick(t, 'hammer'); assert.equal(t.room.phase, 'act');
   assert.ok(t.ps.every((_, i) => t.v(i).me.lines.length >= 3));

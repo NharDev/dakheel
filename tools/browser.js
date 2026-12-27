@@ -24,6 +24,8 @@ async function page(name, w, h) {
   const p = {
     name,
     async ev(code) { const r = await cdp('Runtime.evaluate', { expression: `(async()=>{${code}})()`, awaitPromise: true, returnByValue: true, userGesture: true }, s); if (r.exceptionDetails) throw new Error(`${name}: ${r.exceptionDetails.exception.description}`); return r.result.value; },
+    /** ينظف ذاكرة الصفحة كما يفعل المتصفح وحده بعد مدة. */
+    gc: () => cdp('HeapProfiler.collectGarbage', {}, s),
     async go(u) { await cdp('Page.navigate', { url: u }, s); await wait(1500); await p.until("document.readyState==='complete'&&typeof S!=='undefined'"); await wait(300); },
     async shot(f) { const { data } = await cdp('Page.captureScreenshot', { format: 'png' }, s); fs.writeFileSync(path.join(out, `${f}.png`), Buffer.from(data, 'base64')); },
     async until(code, ms = 15000) { for (const t = Date.now(); Date.now() - t < ms; await wait(150)) if (await p.ev(`return !!(${code})`)) return true; return false; }

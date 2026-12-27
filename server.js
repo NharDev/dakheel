@@ -207,7 +207,7 @@ function upload(req, res) {
   req.on('error', () => {});
   return req.on('end', () => {
     if (move.moving) return send(res, 503, TYPES['.txt'], 'الموقع يتحدّث الآن.');
-    const r = game.act(room, player, 'take', { round: m[2], n: +m[3], pcm: Buffer.concat(parts) });
+    const r = game.act(room, player, 'take', { round: m[2], n: +m[3], mark: String(req.headers['x-take'] || ''), pcm: Buffer.concat(parts) });
     if (!r || r.error) return send(res, 400, TYPES['.txt'], (r && r.error) || 'انتهى وقت التسجيل.');
     send(res, 200, TYPES['.txt'], 'ok');
     return flush(room, true);

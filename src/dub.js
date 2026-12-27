@@ -120,8 +120,14 @@ module.exports = ({ MIN, setPhase, err, OK, fx, give, any, uid, cancel, onOf, ta
     const buf = d.pcm;
     if (!Buffer.isBuffer(buf) || !buf.length || buf.length % 2 || buf.length > (line.e - line.s + SPARE) * RATE * 2) return err('التسجيل لم يصل. سجّله مرة ثانية.');
     const key = `${d.n}:${p.id}`;
+    // العلامة: رقم التسجيل، ثم صفحة اللاعب، ثم ترتيب المحاولة. رفع قديم وصل متأخرًا لا يحل محل الأحدث
+    const m = /^([a-f0-9]{8})\.([a-z0-9]{1,12})\.(\d{1,6})$/.exec(d.mark || '');
+    r.last = r.last || new Map();
+    const last = r.last.get(key);
+    if (m && last && last.page === m[2] && last.no >= +m[3]) return OK;
+    if (m) r.last.set(key, { page: m[2], no: +m[3] });
     r.pcm.delete(r.takes.get(key));
-    const id = uid();
+    const id = m && !r.pcm.has(m[1]) ? m[1] : uid();
     r.takes.set(key, id);
     r.pcm.set(id, buf);
     return OK;

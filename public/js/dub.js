@@ -120,18 +120,28 @@ const Studio = {
 const Recorder = {
   on: null, blocks: [], clean: () => store.get('dubclean') === true,
   async open() {
-    if (Recorder.on) return;
+    if (Recorder.on) {
+      // مايك قديم توقف (سماعة انفصلت، أو برنامج آخر أخذه): نفتحه من جديد بدل تسجيل صمت
+      const { ctx, stream } = Recorder.on;
+      const track = stream.getAudioTracks()[0];
+      if (ctx.state === 'suspended') await Promise.race([ctx.resume().catch(() => {}), new Promise((r) => setTimeout(r, 400))]);
+      if (ctx.state === 'running' && track.readyState === 'live' && !track.muted) return;
+      Recorder.close();
+    }
     const c = Recorder.clean();
     const stream = await Voice.grab({ channelCount: 1, echoCancellation: false, autoGainControl: false, noiseSuppression: c });
     const ctx = new AudioContext();
+    let nodes;
     try {
       await ctx.audioWorklet.addModule('/js/worklets.js');
       const node = new AudioWorkletNode(ctx, 'raw', { numberOfOutputs: 0 });
-      ctx.createMediaStreamSource(stream).connect(node);
+      const src = ctx.createMediaStreamSource(stream);
+      src.connect(node);
+      nodes = [src, node]; // نمسكهما حتى لا يحذفهما المتصفح ويسكت المايك
       node.port.onmessage = ({ data }) => { if (Recorder.from) Recorder.blocks.push(data); };
     } catch (e) { stream.getTracks().forEach((t) => t.stop()); ctx.close(); throw e; }
     if (Recorder.on || Recorder.shut) { stream.getTracks().forEach((t) => t.stop()); ctx.close(); return; }
-    Recorder.on = { stream, ctx };
+    Recorder.on = { stream, ctx, nodes };
     stream.getAudioTracks()[0].onended = () => Recorder.close();
   },
   start() { Recorder.blocks = []; Recorder.from = Recorder.on.ctx.currentTime + 0.04; }, // المايك يتأخر قليلًا عن الكلام
@@ -448,24 +458,32 @@ const Dub = (() => {
     const pcm = await Recorder.stop(len);
     if (now1 !== job) return;
     const buf = Studio.buffer(pcm);
-    if (buf.peak < 0.006) { screen.still(l.s); set(''); toast('ما سمعنا صوتك. قرّب من المايك، أو اختر مايكًا ثانيًا من القائمة ثم الصوت.'); return; }
+    if (buf.peak < 0.006) { Recorder.close(); screen.still(l.s); set(''); toast(has(n) ? 'ما سمعنا صوتك، فبقي تسجيلك السابق. جرّب مرة ثانية.' : 'ما سمعنا صوتك. قرّب من المايك، أو اختر مايكًا ثانيًا من القائمة ثم الصوت.'); return; }
     own.set(n, buf);
-    unsent.set(n, { pcm: Int16Array.from(pcm, (x) => Math.max(-1, Math.min(1, x)) * 32767), was: (S.me.takes || {})[n] || '', sent: 0 });
+    unsent.get(n)?.stop?.abort();
+    unsent.set(n, { pcm: Int16Array.from(pcm, (x) => Math.max(-1, Math.min(1, x)) * 32767), id: hex(), no: ++tries, sent: 0 });
     flush();
     hearMine();
   }
+  const hex = () => [...crypto.getRandomValues(new Uint8Array(4))].map((b) => b.toString(16).padStart(2, '0')).join('');
+  const pageId = hex();
+  let tries = 0;
   /** يبقى التسجيل عندنا حتى يظهر في حالة السيرفر، فانقطاع الشبكة لا يضيّعه. */
   function flush() {
     if (!S || S.phase !== 'act' || S.mode !== 'dub') return unsent.clear();
     for (const [n, x] of unsent) {
-      const now = (S.me.takes || {})[n];
-      if (now && now !== x.was) unsent.delete(n);
-      else if (wsReady() && Date.now() - x.sent > 6000) { x.sent = Date.now(); send(n, x); }
+      if ((S.me.takes || {})[n] === x.id) unsent.delete(n);
+      else if (wsReady() && !x.stop && Date.now() - x.sent > 3000) { x.sent = Date.now(); send(n, x); }
     }
     return undefined;
   }
   async function send(n, x) {
-    const r = await fetch(`/v/${session.code}/${S.round.id}/${n}`, { method: 'POST', body: x.pcm, headers: { 'x-seat': session.token, 'content-type': 'application/octet-stream' } }).catch(() => null);
+    const stop = x.stop = new AbortController();
+    const late = setTimeout(() => stop.abort(), 30_000);
+    const r = await fetch(`/v/${session.code}/${S.round.id}/${n}`, { method: 'POST', body: x.pcm, signal: stop.signal, headers: { 'x-seat': session.token, 'x-take': `${x.id}.${pageId}.${x.no}`, 'content-type': 'application/octet-stream' } }).catch(() => null);
+    clearTimeout(late);
+    x.stop = null;
+    x.sent = Date.now();
     if (r && r.status === 400 && unsent.get(n) === x) { unsent.delete(n); own.delete(n); toast(await r.text()); draw(); }
   }
   setInterval(() => { if (unsent.size) flush(); }, 1000);
@@ -564,7 +582,15 @@ const Dub = (() => {
   acts.duball = () => { if (state === 'all') { paint(screen.subs, ''); go2(); } else whole(); };
   const go2 = () => (S.me.lines && S.me.lines.length && !S.me.fin ? go(at, false) : (halt(), draw()));
   acts.dubagain = again;
-  acts.dubfin = (d) => { halt(); if (unsent.size) flush(); say('fin', { on: !!d.on }); };
+  /** «خلّصت» تنتظر وصول آخر تسجيل، وإلا بدأ العرض بالقديم. */
+  acts.dubfin = async (d) => {
+    halt();
+    draw();
+    const round = S.round.id;
+    if (d.on && unsent.size) toast('نرفع تسجيلك...');
+    for (let i = 0; d.on && unsent.size && i < 150; i++) { flush(); await nap(200); if (state || !S || !S.round || S.round.id !== round || S.phase !== 'act') return; }
+    say('fin', { on: !!d.on });
+  };
 
   return {
     count: () => (S.me.lines || []).filter(has).length,
