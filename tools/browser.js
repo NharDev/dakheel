@@ -10,7 +10,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 exports.open = (out, run) => {
 let bad = 0;
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dk-'));
-const proc = spawn(EDGE, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${dir}`, '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--autoplay-policy=no-user-gesture-required', '--mute-audio', '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows', '--no-first-run', 'about:blank'], { stdio: 'ignore' });
+const proc = spawn(EDGE, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${dir}`, '--use-fake-device-for-media-stream', ...(process.env.FAKE_WAV ? [`--use-file-for-fake-audio-capture=${process.env.FAKE_WAV}`] : []), '--use-fake-ui-for-media-stream', '--autoplay-policy=no-user-gesture-required', '--mute-audio', '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows', '--no-first-run', 'about:blank'], { stdio: 'ignore' });
 const ok = (name, v, more = '') => { if (!v) bad++; console.log(v ? 'ok  ' : 'FAIL', name, more); };
 let ws; let seq = 0; const calls = new Map(); const errors = [];
 const cdp = (method, params = {}, sessionId) => new Promise((res, rej) => { const id = ++seq; calls.set(id, { res, rej }); ws.send(JSON.stringify({ id, method, params, sessionId })); });

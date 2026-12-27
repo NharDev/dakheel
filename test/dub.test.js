@@ -6,7 +6,7 @@ const fs = require('fs');
 const path = require('path');
 const v8 = require('v8');
 const g = require('../src/game');
-const { CLIPS, castOf, FRAME } = require('../src/dub');
+const { CLIPS, castOf, RATE } = require('../src/dub');
 
 const dev = () => crypto.randomBytes(16).toString('hex');
 function table(n = 4, opts) {
@@ -18,7 +18,7 @@ function table(n = 4, opts) {
   return { room, ps, host: player, r: () => room.round, v: (i) => g.view(room, ps[i]) };
 }
 const expire = (room) => { room.endsAt = Date.now() - 1; g.tick(room); };
-const pcm = (frames = 10, fill = 7) => Buffer.alloc(FRAME * frames, fill).toString('base64');
+const pcm = (frames = 10, fill = 7) => Buffer.alloc(RATE / 50 * frames, fill);
 const pick = (t, id) => t.ps.forEach((p) => g.act(t.room, p, 'vote', { id }));
 const recordAll = (t, p) => g.view(t.room, p).me.lines.forEach((n) => assert.ok(g.act(t.room, p, 'take', { round: t.r().id, n, pcm: pcm() }).ok));
 
@@ -67,14 +67,14 @@ test('جولة كاملة: تصويت، ثم صمت تام وتسجيل، ثم �
   const id = t.r().id;
   assert.equal(g.act(t.room, t.ps[0], 'take', { round: id, n: other, pcm: pcm() }), null);
   assert.ok(g.act(t.room, t.ps[0], 'take', { round: id, n: mine[0], pcm: '<svg>' }).error);
-  assert.ok(g.act(t.room, t.ps[0], 'take', { round: id, n: mine[0], pcm: Buffer.alloc(100).toString('base64') }).error);
-  assert.ok(g.act(t.room, t.ps[0], 'take', { round: id, n: mine[0], pcm: pcm(900) }).error);
+  assert.ok(g.act(t.room, t.ps[0], 'take', { round: id, n: mine[0], pcm: Buffer.alloc(101) }).error);
+  assert.ok(g.act(t.room, t.ps[0], 'take', { round: id, n: mine[0], pcm: pcm(1900) }).error);
   // إعادة التسجيل تمحو القديم
   g.act(t.room, t.ps[0], 'take', { round: id, n: mine[0], pcm: pcm(5) });
   const old = t.v(0).me.takes[mine[0]];
   g.act(t.room, t.ps[0], 'take', { round: id, n: mine[0], pcm: pcm(6) });
   assert.equal(g.pcm(t.room.code, old), null);
-  assert.equal(g.pcm(t.room.code, t.v(0).me.takes[mine[0]]).length, 6 * FRAME);
+  assert.equal(g.pcm(t.room.code, t.v(0).me.takes[mine[0]]).length, 6 * RATE / 50);
   // لا أحد يعرف رقم تسجيل غيره قبل العرض
   assert.ok(!JSON.stringify(t.v(1)).includes(t.v(0).me.takes[mine[0]]));
   t.ps.forEach((p) => recordAll(t, p));

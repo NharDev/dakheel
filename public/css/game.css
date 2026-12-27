@@ -316,4 +316,4 @@ dialog[data-kind=host] h3{margin:6px 0 -8px;color:var(--ink);font-weight:600}dia
 .credit{color:var(--soft);font-size:13.500px;text-align:center}#dlg .dhost{margin-block:14px}dialog[data-kind=clip]{width:min(720px,calc(100vw/var(--zoom) - 24px))}
 @media(max-width:620px){.clips{grid-template-columns:1fr 1fr;gap:10px}.pickclip b{font-size:15px}.dline{padding:34px 14px 14px}.dbtns>button{flex:1 1 40%;padding-inline:10px}.screen{width:min(100%,calc(36dvh*var(--ar,1.33)))}#dub[data-phase=act]{gap:10px}.dside{gap:10px}.dubq .sub{display:none}[data-mode=dub][data-phase=act] .line.tip{display:none}.dots button{width:34px;min-height:34px}.count{font-size:80px}}
 @media(prefers-reduced-motion:reduce){.onair::before{animation:none}}
-#dub[data-phase=vote],#dub[data-phase=result]{order:3}[data-mode=dub] #play>.credit,[data-mode=dub] #seats{order:4}
+#dub[data-phase=vote],#dub[data-phase=result],#dub[data-phase=end]{order:3}#dub[data-phase=end] .screen{width:min(100%,calc(32dvh*var(--ar,1.33)))}[data-mode=dub] #play>.credit,[data-mode=dub] #seats{order:4}

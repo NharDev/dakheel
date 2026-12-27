@@ -47,6 +47,7 @@ function origin(req) {
 const server = http.createServer((req, res) => {
   if (req.method === 'POST' && req.url === '/_handoff') return move.receive(req, res, unpark);
   if (req.method === 'POST' && req.url === '/_heir') return move.heirs(req, res, soon);
+  if (req.method === 'POST' && req.url.startsWith('/v/')) return upload(req, res);
   if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, TYPES['.txt'], 'Method Not Allowed');
   let url;
   try { url = decodeURIComponent(req.url.split('?')[0]); } catch { return send(res, 400, TYPES['.txt'], 'Bad Request'); }
@@ -186,6 +187,31 @@ function bucket(size, rate) {
     tokens -= 1;
     return true;
   };
+}
+
+/** تسجيل الدوبلاج: بايتات خام، وصاحبها يُعرف برمز مقعده. 503 تعني أعد المحاولة بعد لحظة. */
+const uploads = new WeakMap();
+function upload(req, res) {
+  const m = /^\/v\/([A-Z0-9]{5})\/([\w-]{1,40})\/(\d{1,3})$/.exec(req.url);
+  const no = (code, text) => { req.resume(); return send(res, code, TYPES['.txt'], text); };
+  if (move.moving) return no(503, 'الموقع يتحدّث الآن.');
+  const room = m && game.rooms.get(m[1]);
+  const seat = String(req.headers['x-seat'] || '');
+  const player = room && seat && room.players.find((p) => p.token === seat);
+  if (!player) return no(404, 'غير موجود');
+  if (!uploads.has(player)) uploads.set(player, bucket(12, 1));
+  if (!uploads.get(player)()) return no(429, 'مهلًا قليلًا.');
+  const parts = [];
+  let size = 0;
+  req.on('data', (b) => { size += b.length; if (size > 4_000_000) req.destroy(); else parts.push(b); });
+  req.on('error', () => {});
+  return req.on('end', () => {
+    if (move.moving) return send(res, 503, TYPES['.txt'], 'الموقع يتحدّث الآن.');
+    const r = game.act(room, player, 'take', { round: m[2], n: +m[3], pcm: Buffer.concat(parts) });
+    if (!r || r.error) return send(res, 400, TYPES['.txt'], (r && r.error) || 'انتهى وقت التسجيل.');
+    send(res, 200, TYPES['.txt'], 'ok');
+    return flush(room, true);
+  });
 }
 
 /** مقطع صوت: يمر فقط إذا كان للمتكلم حق الكلام الآن. */

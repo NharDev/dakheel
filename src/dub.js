@@ -2,13 +2,13 @@
 /**
  * الدوبلاج (dub): تختارون مقطعًا، ثم يسجل كل لاعب جمل شخصيته وحده، ثم يُعرض المشهد بأصواتكم.
  * الجولة: vote (stage: pick) ← act (التسجيل، والكل صامت) ← read (العرض) ← vote (stage: best) ← result.
- * التسجيل نفسه ADPCM بـ 16 كيلوهرتز، ولا يصل رقمه إلى غير صاحبه قبل العرض.
+ * التسجيل نفسه 32 كيلوهرتز بلا ضغط ويصل برفع مستقل لا عبر مسار المكالمات، ولا يصل رقمه إلى غير صاحبه قبل العرض.
  */
 const CLIPS = require('./clips');
 
 const LEAD_MS = 5000; // قبل العرض: يكفي لتنزيل التسجيلات
 const TAIL_MS = 1500;
-const FRAME = 324; // 40 مللي ثانية: 4 بايت بداية و 320 للصوت
+const RATE = 32000; // التسجيل 16 بت بلا ضغط
 const SPARE = 0.6; // ثوانٍ مسموحة بعد نهاية الجملة
 const clipOf = (id) => CLIPS.find((c) => c.id === id);
 
@@ -67,10 +67,8 @@ module.exports = ({ MIN, setPhase, err, OK, fx, give, any, uid, cancel, onOf, ta
     const r = room.round;
     if (room.phase !== 'act' || r.id !== d.round || !Number.isInteger(d.n) || !(r.by[d.n] || []).includes(p.id)) return null;
     const line = clipOf(r.clip).lines[d.n];
-    const max = Math.ceil((line.e - line.s + SPARE) * 25) * FRAME;
-    if (typeof d.pcm !== 'string' || d.pcm.length > max * 1.4 || !/^[A-Za-z0-9+/]+=*$/.test(d.pcm)) return err('التسجيل لم يصل. سجّله مرة ثانية.');
-    const buf = Buffer.from(d.pcm, 'base64');
-    if (!buf.length || buf.length % FRAME || buf.length > max) return err('التسجيل لم يصل. سجّله مرة ثانية.');
+    const buf = d.pcm;
+    if (!Buffer.isBuffer(buf) || !buf.length || buf.length % 2 || buf.length > (line.e - line.s + SPARE) * RATE * 2) return err('التسجيل لم يصل. سجّله مرة ثانية.');
     const key = `${d.n}:${p.id}`;
     r.pcm.delete(r.takes.get(key));
     const id = uid();
@@ -155,4 +153,4 @@ module.exports = ({ MIN, setPhase, err, OK, fx, give, any, uid, cancel, onOf, ta
   const pcm = (room, id) => { const b = room.round && room.round.pcm && room.round.pcm.get(id); return b ? Buffer.from(b) : null; };
   return { pcm, begin, take, done, vote, settle, drop, view, mine };
 };
-Object.assign(module.exports, { CLIPS, castOf, FRAME, LEAD_MS });
+Object.assign(module.exports, { CLIPS, castOf, RATE, LEAD_MS });

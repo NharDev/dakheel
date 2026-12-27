@@ -1,9 +1,25 @@
 'use strict';
 /** الدوبلاج بثلاثة متصفحات ومايك وهمي: اختيار، وتسجيل، وعرض بأصوات اللاعبين، وتصويت.  node tools/e2e-dub.js <مجلد اللقطات> [رابط منشور] */
 const path = require('path');
-const { spawn } = require('child_process');
+const fs = require('fs');
+const { spawn, execFileSync } = require('child_process');
 const { open } = require('./browser');
 const [out = require('os').tmpdir(), live = ''] = process.argv.slice(2);
+// المايك الوهمي يتكلم كلامًا حقيقيًا (صوت أحد المشاهد)، فنقارن ما سُجّل بالأصل
+const voice = path.join(out, 'voice.wav');
+const clip0 = require('../src/clips').find((c) => c.id === 'fired') || require('../src/clips')[0];
+execFileSync('ffmpeg', ['-v', 'error', '-y', '-i', path.join(__dirname, `../public/dub/${clip0.id}.m4a`), '-ac', '1', '-ar', '48000', voice]);
+process.env.FAKE_WAV = voice;
+const pcmOf = (f, rate, ...more) => { const b = execFileSync('ffmpeg', ['-v', 'error', '-i', f, ...more, '-ac', '1', '-ar', String(rate), '-f', 's16le', '-'], { maxBuffer: 1e9 }); return Float32Array.from(new Int16Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.length)), (x) => x / 32768); };
+/** أفضل موضع لمقطع x داخل y، وكم يشبهه من 0 إلى 1. */
+function match(x, y, from = 0, to = y.length - x.length) {
+  let best = [0, 0];
+  let xx = 0;
+  for (const v of x) xx += v * v;
+  for (let l = Math.max(0, from); l <= Math.min(to, y.length - x.length); l++) { let xy = 0; let yy = 0; for (let i = 0; i < x.length; i++) { xy += x[i] * y[l + i]; yy += y[l + i] * y[l + i]; } const r = Math.abs(xy) / Math.sqrt(xx * yy + 1e-9); if (r > best[1]) best = [l, r]; }
+  return best;
+}
+const thin = (x, k) => Float32Array.from({ length: Math.floor(x.length / k) }, (_, i) => { let s = 0; for (let j = 0; j < k; j++) s += x[i * k + j]; return s / k; });
 const PORT = 7896;
 const base = live || `http://localhost:${PORT}`;
 let srv;
@@ -20,8 +36,6 @@ open(out, async ({ page, ok, wait, errors }) => {
   const code = await a.ev('return S.code');
   await Promise.all(P.slice(1).map(async (p) => { await p.go(`${base}/s/${code}`); await p.ev(`document.querySelector('[name=name]').value='${p.name}';document.querySelector('form').requestSubmit()`); ok(`دخول ${p.name}`, await p.until('S')); }));
   await a.ev("say('mode',{mode:'dub'})"); await a.until("S.mode==='dub'"); await wait(300);
-  // نغمة المايك الوهمي يحذفها عازل الضجيج لأنها ليست كلامًا
-  for (const p of P) await p.ev("Prefs.sound.noise='off';Prefs.sound.agc=false");
   const both = (n) => Promise.all([a.shot(n), c.shot(`${n}-phone`)]);
   const flat = async (n) => { for (const p of [a, c]) ok(`لا تمرير جانبي ${n} ${p.name}`, await p.ev('return document.documentElement.scrollWidth<=innerWidth&&$("#court").scrollWidth<=$("#court").clientWidth')); };
   await both('d0-lobby');
@@ -50,6 +64,18 @@ open(out, async ({ page, ok, wait, errors }) => {
     }
   };
   await Promise.all(P.map(rec));
+  // الجودة: ما يرجع من السيرفر مقابل ما قيل في المايك
+  const said = pcmOf(voice, 32000);
+  for (const p of P) {
+    const raw = await p.ev("const n=S.me.lines[0];const b=new Uint8Array(await (await fetch(`/v/${S.code}/${S.me.takes[n]}`)).arrayBuffer());let s='';for(let i=0;i<b.length;i+=8192)s+=String.fromCharCode(...b.subarray(i,i+8192));return btoa(s)");
+    const b = Buffer.from(raw, 'base64');
+    const take = Float32Array.from(new Int16Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.length)), (x) => x / 32768);
+    fs.writeFileSync(path.join(out, `take-${P.indexOf(p)}.s16`), b);
+    const one = take.subarray(16000, 16000 + 24000);
+    const [l] = match(thin(one, 16), thin(said, 16));
+    const [, r] = match(one, said, (l - 2) * 16, (l + 2) * 16);
+    ok(`${p.name}: التسجيل مطابق لصوته`, r > 0.97, `${r.toFixed(4)}، ${(take.length / 32000).toFixed(2)} ث`);
+  }
   // إعادة فتح الصفحة لا تضيّع التسجيلات
   const had = await b.ev('return Object.keys(S.me.takes).length'); await b.ev('location.reload()'); await wait(1500);
   ok('بعد إعادة الفتح: التسجيلات باقية', await b.until(`typeof S!=='undefined'&&S&&Object.keys(S.me.takes||{}).length===${had}&&Dub.count()===${had}`)); 
@@ -71,11 +97,24 @@ open(out, async ({ page, ok, wait, errors }) => {
     const drift = await p.ev('return Math.max(...log.filter(x=>x[0]>1&&x[0]<21).map(x=>Math.abs(x[0]-x[2])))'); ok(`${p.name} الصورة لا تتأخر`, drift < 0.6, drift.toFixed(2));
   }
   await wait(300); await both('d11-best');
+  // الفيديو المحمّل: يفتح، وفيه صورة وصوت بنفس طول المشهد، وصوته غير متأخر
+  for (const mode of ['mp4', 'mov']) {
+    const enc = await a.ev(`${mode === 'mov' ? 'const K=window.AudioEncoder;window.AudioEncoder=undefined;' : ''}const f=await dubFile(clipBy(S.round.clip),S.round.takes);${mode === 'mov' ? 'window.AudioEncoder=K;' : ''}const b=new Uint8Array(await f.arrayBuffer());let s='';for(let i=0;i<b.length;i+=8192)s+=String.fromCharCode(...b.subarray(i,i+8192));return [f.name,btoa(s)]`);
+    const file = path.join(out, `dub.${mode}`);
+    ok(`التحميل ${mode}`, enc[0].endsWith(mode), enc[0]);
+    fs.writeFileSync(file, Buffer.from(enc[1], 'base64'));
+    const info = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-show_streams', '-show_format', '-of', 'json', file]));
+    const C = require('../src/clips').find((x) => x.id === 'popeye-who');
+    ok('فيه صورة وصوت', info.streams.map((s) => s.codec_name).join() === `h264,${mode === 'mp4' ? 'aac' : 'pcm_s16le'}` && Math.abs(info.format.duration - C.dur) < 0.2, info.streams.map((s) => `${s.codec_name} ${s.duration}`).join('، '));
+    const gap = pcmOf(path.join(__dirname, '../public/dub/popeye-who.m4a'), 8000).subarray(15.2 * 8000, 16.6 * 8000);
+    const [l, r] = match(gap, pcmOf(file, 8000), 15 * 8000, 15.5 * 8000);
+    ok('الصوت مع الصورة', r > 0.95 && Math.abs(l / 8000 - 15.2) < 0.03, `${Math.round((l / 8000 - 15.2) * 1000)} مللي ثانية، تطابق ${r.toFixed(3)}`);
+  }
   await a.ev("document.querySelector('[data-act=dubagain]').click()"); ok('إعادة المشهد', await a.until("$('#dub video').currentTime>1&&!$('#dub video').paused", 6000));
   await a.ev("document.querySelector('#play .card:not([disabled])').click()"); const pick = await a.ev('return S.players.find(p=>p.name==="كريم").id'); await wait(200);
   await a.ev(`say('vote',{id:'${pick}'})`); await c.ev(`say('vote',{id:'${pick}'})`); await b.ev("say('vote',{id:S.players[0].id})");
   ok('النتيجة', await a.until("S.phase==='result'")); await wait(900); await a.shot('d12-star'); await wait(3600); await both('d13-result'); await flat('النتيجة');
   ok('كريم أخذ نقطتين', await a.ev("return S.players.find(p=>p.name==='كريم').score===2"));
-  await a.ev("say('skip')"); ok('النهاية', await a.until("S.phase==='end'")); ok('المايك أُغلق بعد التسجيل', await b.ev('return !Voice.on&&!Voice.testing'));
+  await a.ev("say('skip')"); ok('النهاية', await a.until("S.phase==='end'")); ok('المايك أُغلق بعد التسجيل', await b.ev('return !Voice.on&&!Recorder.on'));
   ok('لا أخطاء في المتصفحات', !errors.length, errors.slice(0, 3).join(' | '));
 });

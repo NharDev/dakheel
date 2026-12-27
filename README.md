@@ -40,3 +40,5 @@
 المقاطع في `tools/dub/list.js` (الأوقات والجمل والشخصيات)، و `node tools/dub/build.js <مجلد الأفلام>` يقصها إلى `public/dub` ويكتب `src/clips.js`. الفيديو بلا صوت والصوت ملف وحده، حتى يُسكت الأصلي في الجملة المدبلجة فقط. الاختبار: `node tools/e2e-dub.js <مجلد اللقطات> [رابط]`.
 
 كل المقاطع ملك عام من archive.org، إلا اثنين برخصة Creative Commons من Blender Foundation: Cosmos Laundromat (CC BY 4.0) و Tears of Steel (CC BY 3.0). قُصّت المقاطع وصُغّرت.
+
+التسجيل: مايك خام 32 كيلوهرتز بلا ضغط (`Recorder` في `public/js/dub.js`)، يُرفع بـ POST إلى `/v/`، ولا يمر بمسار صوت الروم. التحميل: `public/js/mp4.js` يضيف مسار الصوت إلى ملف المشهد دون إعادة ضغط الصورة.

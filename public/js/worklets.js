@@ -87,3 +87,17 @@ class Playback extends AudioWorkletProcessor {
 }
 registerProcessor('capture', Capture);
 registerProcessor('playback', Playback);
+
+/** المايك كما هو، بدقته الكاملة، ومع كل دفعة وقتها. للدوبلاج. */
+class Raw extends AudioWorkletProcessor {
+  constructor() { super(); this.buf = new Float32Array(1024); this.n = 0; }
+  process([input]) {
+    if (!input[0]) return true;
+    for (const x of input[0]) {
+      this.buf[this.n++] = x;
+      if (this.n === 1024) { this.port.postMessage({ x: this.buf.slice(), at: currentTime }); this.n = 0; }
+    }
+    return true;
+  }
+}
+registerProcessor('raw', Raw);

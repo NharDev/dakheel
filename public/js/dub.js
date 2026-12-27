@@ -1,4 +1,4 @@
-/* global S, $, esc, btn, icon, face, nameTag, who, cinema, JOKES, MODE_TEXT, box, head, acts, dialogs, opened, say, toast, party, screens, voted, nextBtn, reveal, FLAG_TEXT, RULES, render, paint, Voice, Adpcm, Sfx, Prefs, CATALOG, group, skew, wsReady, session */
+/* global Mp4, store, S, $, esc, btn, icon, face, nameTag, who, cinema, JOKES, MODE_TEXT, box, head, acts, dialogs, opened, say, toast, party, screens, voted, nextBtn, reveal, FLAG_TEXT, RULES, render, paint, Voice, Adpcm, Sfx, Prefs, CATALOG, group, skew, wsReady, session */
 /**
  * الدوبلاج: مشغّل المشهد، وغرفة التسجيل، والعرض للكل معًا.
  * الفيديو ملف بلا صوت، والصوت الأصلي ملف وحده، فنسكت الأصلي في الجملة المدبلجة فقط ونضع تسجيل اللاعب مكانها.
@@ -39,25 +39,135 @@ const Studio = {
   },
   song: (c) => Studio.once(Studio.songs, c.id, async () => Studio.wake().decodeAudioData(await Studio.bytes(clipFile(c, 'm4a')))),
   take: (id) => Studio.once(Studio.takes, id, async () => {
-    const b = new Uint8Array(await Studio.bytes(`/v/${session.code}/${id}`));
-    return Studio.buffer(Array.from({ length: b.length / 324 }, (_, i) => Adpcm.decode(b.slice(i * 324, i * 324 + 324))));
+    const x = new Int16Array(await Studio.bytes(`/v/${session.code}/${id}`));
+    return Studio.buffer(Float32Array.from(x, (v) => v / 32768));
   }),
-  /** مقاطع 16 كيلوهرتز تصير صوتًا واحدًا، ويُرفع الصوت الخافت حتى يتساوى الجميع. */
-  buffer(parts) {
-    const all = new Float32Array(parts.reduce((n, p) => n + p.length, 0));
-    let at = 0;
-    for (const p of parts) { all.set(p, at); at += p.length; }
+  /** يساوي علو الأصوات بين اللاعبين بلا ضغط ولا قص: نقيس أعلى أجزاء الكلام لا الصمت بينها. */
+  buffer(all) {
     let peak = 0;
     for (const x of all) peak = Math.max(peak, Math.abs(x));
-    const k = Math.min(16, 0.8 / Math.max(peak, 0.001));
-    const fade = Math.min(240, all.length >> 1);
-    for (let i = 0; i < all.length; i++) all[i] *= k * Math.min(1, i / fade, (all.length - 1 - i) / fade);
-    const buf = Studio.wake().createBuffer(1, all.length, 16000);
-    buf.copyToChannel(all, 0);
+    const loud = [];
+    for (let i = 0; i + 1600 <= all.length; i += 1600) { let s = 0; for (let k = i; k < i + 1600; k++) s += all[k] * all[k]; loud.push(Math.sqrt(s / 1600)); }
+    loud.sort((a, b) => a - b);
+    const k = Math.min(12, 0.9 / Math.max(peak, 0.001), 0.2 / Math.max(loud[Math.floor(loud.length * 0.85)] || 0, 0.001));
+    const fade = Math.min(320, all.length >> 1);
+    const out = all.map((x, i) => x * k * Math.min(1, i / fade, (all.length - 1 - i) / fade));
+    const buf = Studio.wake().createBuffer(1, Math.max(1, out.length), 32000);
+    buf.copyToChannel(out, 0);
     buf.peak = peak;
     return buf;
+  },
+  /** يوصل الأصلي والتسجيلات بمخرج واحد. now: متى نبدأ على ساعة ctx، وp: من أي ثانية في المشهد. يرجع المصادر لإيقافها. */
+  wire(ctx, out, { clip, song, takes, now, p, to }) {
+    const nodes = [];
+    const at = (t) => now + Math.max(0, t - p);
+    const add = (buf, gain, t, len) => {
+      const n = new AudioBufferSourceNode(ctx, { buffer: buf });
+      n.connect(gain).connect(out);
+      const skip = Math.max(0, p - t);
+      if (skip < buf.duration) { n.start(at(t), skip, len); nodes.push(n); }
+    };
+    const done = takes.filter((t) => t.buf);
+    if (song) {
+      const g = new GainNode(ctx, { gain: 1 });
+      const { lines } = clip;
+      for (const n of [...new Set(done.map((t) => t.n))].sort((a, b) => a - b)) {
+        const l = lines[n];
+        if (l.e <= p) continue;
+        g.gain.setTargetAtTime(0, at(l.s - 0.05), 0.015);
+        if (!done.some((t) => t.n === n + 1 && lines[n + 1].s - l.e < 0.15)) g.gain.setTargetAtTime(1, at(l.e), 0.03);
+      }
+      add(song, g, 0, Math.max(0.05, to - Math.max(0, p)));
+    }
+    for (const t of done) add(t.buf, new GainNode(ctx, { gain: 1 }), clip.lines[t.n].s);
+    return nodes;
   }
 };
+
+/**
+ * مسجّل الدوبلاج: مايك خام بدقته الكاملة. لا يمر بمسار المكالمات، لأن عزل الضجيج وإلغاء الصدى
+ * يأكلان الصراخ والأصوات المضحكة، ولا حاجة لهما والكل صامت.
+ */
+const Recorder = {
+  on: null, blocks: [], clean: () => store.get('dubclean') === true,
+  async open() {
+    if (Recorder.on) return;
+    const c = Recorder.clean();
+    const stream = await Voice.grab({ channelCount: 1, echoCancellation: false, autoGainControl: false, noiseSuppression: c });
+    const ctx = new AudioContext();
+    try {
+      await ctx.audioWorklet.addModule('/js/worklets.js');
+      const node = new AudioWorkletNode(ctx, 'raw', { numberOfOutputs: 0 });
+      ctx.createMediaStreamSource(stream).connect(node);
+      node.port.onmessage = ({ data }) => { if (Recorder.from) Recorder.blocks.push(data); };
+    } catch (e) { stream.getTracks().forEach((t) => t.stop()); ctx.close(); throw e; }
+    if (Recorder.on || Recorder.shut) { stream.getTracks().forEach((t) => t.stop()); ctx.close(); return; }
+    Recorder.on = { stream, ctx };
+    stream.getAudioTracks()[0].onended = () => Recorder.close();
+  },
+  start() { Recorder.blocks = []; Recorder.from = Recorder.on.ctx.currentTime + 0.04; }, // المايك يتأخر قليلًا عن الكلام
+  /** يرجع التسجيل 32 كيلوهرتز، بعد حذف دمدمة ما تحت صوت الإنسان. */
+  async stop(len) {
+    const { from, blocks, on } = Recorder;
+    Recorder.from = 0;
+    Recorder.blocks = [];
+    if (!on || !blocks.length) return new Float32Array(0);
+    const { sampleRate } = on.ctx;
+    const all = new Float32Array(blocks.length * 1024);
+    blocks.forEach((b, i) => all.set(b.x, i * 1024));
+    const skip = Math.max(0, Math.round((from - (blocks[0].at - 1024 / sampleRate)) * sampleRate));
+    const part = all.subarray(skip, skip + Math.round(len * sampleRate));
+    if (!part.length) return new Float32Array(0);
+    const off = new OfflineAudioContext(1, Math.floor((part.length / sampleRate) * 32000), 32000);
+    const src = off.createBuffer(1, part.length, sampleRate);
+    src.copyToChannel(part, 0);
+    const n = new AudioBufferSourceNode(off, { buffer: src });
+    n.connect(new BiquadFilterNode(off, { type: 'highpass', frequency: 70 })).connect(off.destination);
+    n.start();
+    return (await off.startRendering()).getChannelData(0);
+  },
+  close() {
+    const o = Recorder.on;
+    Recorder.on = null;
+    Recorder.from = 0;
+    if (!o) return;
+    o.stream.getTracks().forEach((t) => { t.onended = null; t.stop(); });
+    o.ctx.close().catch(() => {});
+    setTimeout(() => Voice.heal(), 400);
+  }
+};
+
+/** المشهد بأصواتكم ملف فيديو واحد: الصورة الأصلية كما هي، ومعها الصوت المدموج. */
+async function dubFile(clip, list) {
+  const [song, file, ...bufs] = await Promise.all([Studio.song(clip), Studio.bytes(clipFile(clip, 'mp4')), ...list.map((t) => Studio.take(t.id))]);
+  const rate = 48000;
+  const off = new OfflineAudioContext(2, Math.round(clip.dur * rate), rate);
+  Studio.wire(off, off.destination, { clip, song, takes: list.map((t, i) => ({ n: t.n, buf: bufs[i] })), now: 0, p: 0, to: clip.dur });
+  const mix = await off.startRendering();
+  const conf = { codec: 'mp4a.40.2', sampleRate: rate, numberOfChannels: 2, bitrate: 160000 };
+  const base = { rate, ch: 2, frames: mix.length };
+  if (window.AudioEncoder && (await AudioEncoder.isConfigSupported(conf).catch(() => ({}))).supported) {
+    const chunks = [];
+    let asc;
+    let bad;
+    const enc = new AudioEncoder({ output: (c, m) => { if (m?.decoderConfig?.description) { const d = m.decoderConfig.description; asc = new Uint8Array(d.buffer || d).slice(); } const b = new Uint8Array(c.byteLength); c.copyTo(b); chunks.push(b); }, error: (e) => { bad = e; } });
+    enc.configure(conf);
+    for (let i = 0; i < mix.length; i += 9600) {
+      const n = Math.min(9600, mix.length - i);
+      const data = new Float32Array(n * 2);
+      for (const c of [0, 1]) data.set(mix.getChannelData(c).subarray(i, i + n), c * n);
+      const a = new AudioData({ format: 'f32-planar', sampleRate: rate, numberOfFrames: n, numberOfChannels: 2, timestamp: Math.round((i / rate) * 1e6), data });
+      enc.encode(a);
+      a.close();
+    }
+    await enc.flush().catch((e) => { bad = e; });
+    if (!bad && asc && chunks.length) return new File([Mp4.add(file, { ...base, skip: Math.max(0, Math.min(2112, chunks.length * 1024 - mix.length)), aac: { asc, chunks } })], `${clip.name}.mp4`, { type: 'video/mp4' });
+  }
+  // متصفح لا يضغط AAC: نضع الصوت بلا ضغط
+  const pcm = new Int16Array(mix.length * 2);
+  for (const c of [0, 1]) mix.getChannelData(c).forEach((x, i) => { pcm[i * 2 + c] = Math.max(-1, Math.min(1, x)) * 32767; });
+  return new File([Mp4.add(file, { ...base, pcm })], `${clip.name}.mov`, { type: 'video/quicktime' });
+}
 document.addEventListener('pointerdown', () => { if (Studio.ctx) Studio.wake(); }, true);
 
 // ------------------------------------------------------------------ المشغّل
@@ -115,27 +225,7 @@ class Screen {
   }
   hush() { for (const n of this.nodes) { try { n.stop(); } catch { /* انتهى وحده */ } n.disconnect(); } this.nodes = []; }
   sound(run, p) {
-    const { ctx, vol } = Studio;
-    const now = ctx.currentTime + 0.03;
-    const at = (t) => now + Math.max(0, t - p);
-    const add = (buf, gain, t, len) => {
-      const n = new AudioBufferSourceNode(ctx, { buffer: buf });
-      n.connect(gain).connect(vol);
-      const skip = Math.max(0, p - t);
-      if (skip < buf.duration) { n.start(at(t), skip, len); this.nodes.push(n); }
-    };
-    if (run.song) {
-      const g = new GainNode(ctx, { gain: 1 });
-      const { lines } = this.clip;
-      for (const n of [...new Set(run.takes.filter((t) => t.buf).map((t) => t.n))].sort((a, b) => a - b)) {
-        const l = lines[n];
-        if (l.e <= p) continue;
-        g.gain.setTargetAtTime(0, at(l.s - 0.05), 0.015);
-        if (!run.takes.some((t) => t.n === n + 1 && t.buf && lines[n + 1].s - l.e < 0.15)) g.gain.setTargetAtTime(1, at(l.e), 0.03);
-      }
-      add(run.song, g, 0, Math.max(0.05, run.to - Math.max(0, p)));
-    }
-    for (const t of run.takes) if (t.buf) add(t.buf, new GainNode(ctx, { gain: 1 }), this.clip.lines[t.n].s);
+    this.nodes = Studio.wire(Studio.ctx, Studio.vol, { clip: this.clip, song: run.song, takes: run.takes, now: Studio.ctx.currentTime + 0.03, p, to: run.to });
   }
   tick() {
     const run = this.run;
@@ -183,7 +273,7 @@ const Dub = (() => {
     screen = new Screen(part('dhost'));
   }
   const set = (s) => { state = s; el().dataset.state = s; draw(); };
-  function halt() { job++; Voice.ontake = null; if (screen) { screen.stop(); paint(screen.veil, ''); } state = ''; if (el()) el().dataset.state = ''; }
+  function halt() { job++; $('.fill.go', el() || document)?.classList.remove('go'); if (screen) { screen.stop(); paint(screen.veil, ''); } state = ''; if (el()) el().dataset.state = ''; }
 
   // -------------------------------------------------------------- التسجيل
 
@@ -222,35 +312,30 @@ const Dub = (() => {
     set('count');
     const mine = job;
     const ended = () => mine !== job;
-    try { await Voice.arm(); } catch (e) { if (!ended()) { set(''); toast(e.message); } return; }
+    try { Recorder.shut = false; await Recorder.open(); } catch (e) { if (!ended()) { set(''); toast(e.message); } return; }
     if (ended()) return;
     for (const k of [3, 2, 1]) { paint(screen.veil, `<b class="count">${k}</b>`); Sfx.play('tick'); await nap(600); if (ended()) return; }
     paint(screen.veil, '<b class="onair">تسجيل</b>');
-    const parts = [];
-    // المايك يتأخر قليلًا عن الكلام: أول المقاطع سبقت بداية الجملة فنتركها، ونسجل بعد نهايتها ما يعوضها
-    let skip = Voice.lag();
-    const want = Math.ceil((l.e - l.s + 0.4) * 25);
-    let finish;
-    const full = new Promise((r) => { finish = r; });
     set('rec');
     el().style.setProperty('--len', `${l.e - l.s}s`);
-    const t0 = performance.now();
+    const len = l.e - l.s + 0.4;
     const run = { from: l.s, to: Math.min(c.dur, l.e + 0.4), sound: false, onend: () => {} };
     await screen.play(run);
     if (ended()) return;
+    if (!Recorder.on) { halt(); set(''); toast('انقطع المايك. جرّب مرة ثانية.'); return; }
+    Recorder.start();
     const bar = $('.fill', el());
     if (bar) bar.classList.add('go');
-    Voice.ontake = (pcm) => { if (skip-- > 0) return; parts.push(pcm.slice()); if (parts.length >= want) finish(); };
-    await Promise.race([full, nap((l.e - l.s) * 1000 + 1500)]);
+    await nap(len * 1000 + 120);
     if (ended()) return;
     halt();
-    const buf = parts.length ? Studio.buffer(parts.map((p) => Float32Array.from(p, (x) => x / 32768))) : { peak: 0 };
-    if (buf.peak < 0.01) { screen.still(l.s); set(''); toast('ما سمعنا صوتك. قرّب من المايك، أو اختر مايكًا ثانيًا من القائمة ثم الصوت.'); return; }
-    console.debug('take', n, parts.length, Math.round(performance.now() - t0));
+    const now1 = job;
+    const pcm = await Recorder.stop(len);
+    if (now1 !== job) return;
+    const buf = Studio.buffer(pcm);
+    if (buf.peak < 0.006) { screen.still(l.s); set(''); toast('ما سمعنا صوتك. قرّب من المايك، أو اختر مايكًا ثانيًا من القائمة ثم الصوت.'); return; }
     own.set(n, buf);
-    let raw = '';
-    for (const p of parts) for (const b of Adpcm.encode(p)) raw += String.fromCharCode(b);
-    unsent.set(n, { pcm: btoa(raw), was: (S.me.takes || {})[n] || '', sent: 0 });
+    unsent.set(n, { pcm: Int16Array.from(pcm, (x) => Math.max(-1, Math.min(1, x)) * 32767), was: (S.me.takes || {})[n] || '', sent: 0 });
     flush();
     hearMine();
   }
@@ -260,9 +345,13 @@ const Dub = (() => {
     for (const [n, x] of unsent) {
       const now = (S.me.takes || {})[n];
       if (now && now !== x.was) unsent.delete(n);
-      else if (wsReady() && Date.now() - x.sent > 4000) { x.sent = Date.now(); say('take', { round: S.round.id, n, pcm: x.pcm }); }
+      else if (wsReady() && Date.now() - x.sent > 6000) { x.sent = Date.now(); send(n, x); }
     }
     return undefined;
+  }
+  async function send(n, x) {
+    const r = await fetch(`/v/${session.code}/${S.round.id}/${n}`, { method: 'POST', body: x.pcm, headers: { 'x-seat': session.token, 'content-type': 'application/octet-stream' } }).catch(() => null);
+    if (r && r.status === 400 && unsent.get(n) === x) { unsent.delete(n); own.delete(n); toast(await r.text()); draw(); }
   }
   setInterval(() => { if (unsent.size) flush(); }, 1000);
 
@@ -273,6 +362,9 @@ const Dub = (() => {
     draw();
     if (play) listen();
   }
+
+  const shut = () => { Recorder.shut = true; Recorder.close(); };
+  acts.dubclean = () => { store.set('dubclean', !Recorder.clean()); Recorder.close(); draw(); };
 
   function draw() {
     if (!S || S.phase !== 'act') return;
@@ -297,7 +389,7 @@ const Dub = (() => {
     const next = done === l1.length ? btn('dubfin', 'check', 'خلّصت', 'solid', 'data-on="1"') : has(n) || !last ? btn('dubgo', 'next', 'الجملة التالية', has(n) ? 'solid' : 'ghost', `data-i="${has(n) && last ? missing : (at + 1) % l1.length}"`) : '';
     paint(part('dbtns'), busy ? btn('dubstop', 'x', 'ألغِ', 'ghost')
       : `${btn('dublisten', 'sound', state === 'listen' ? 'تسمع الأصلي...' : 'اسمع الأصلي', 'ghost')}${btn('dubrec', 'mic', has(n) ? 'أعد التسجيل' : 'سجّل صوتك', has(n) ? 'ghost' : 'recbtn')}${has(n) ? btn('dubmine', 'next', state === 'mine' ? 'تسمع صوتك...' : 'اسمع صوتك', 'ghost') : ''}${next}
-        <div class="low1">${btn('duball', null, state === 'all' ? 'أوقف المشهد' : 'شوف المشهد كاملًا', 'link')}${done && done < l1.length ? btn('dubfin', null, 'يكفي، والباقي بالصوت الأصلي', 'link', 'data-on="1"') : ''}</div>`);
+        <div class="low1">${btn('duball', null, state === 'all' ? 'أوقف المشهد' : 'شوف المشهد كاملًا', 'link')}${btn('dubclean', null, Recorder.clean() ? 'تنقية الضجيج: شغالة' : 'تنقية الضجيج: مطفأة', 'link')}${done && done < l1.length ? btn('dubfin', null, 'يكفي، والباقي بالصوت الأصلي', 'link', 'data-on="1"') : ''}</div>`);
     if (r.stage) el().dataset.state = state;
   }
 
@@ -319,7 +411,21 @@ const Dub = (() => {
     screen.play({ takes: S.round.takes.map((t) => ({ ...t })), subs: castSubs(c, S.round), onend: () => { if (mine === job) { paint(screen.subs, ''); set(''); replay(); } } });
     replay();
   }
-  function replay() { paint(part('dbtns'), S.phase === 'read' ? '' : btn('dubagain', 'next', state === 'all' ? 'من البداية' : 'شوف المشهد مرة ثانية', 'ghost')); }
+  function replay() { paint(part('dbtns'), S.phase === 'read' ? '' : btn('dubagain', 'next', state === 'all' ? 'من البداية' : 'شوف المشهد مرة ثانية', 'ghost') + btn('dubsave', 'down', saving ? 'نجهّز الفيديو...' : 'نزّل الفيديو', 'solid', saving ? 'disabled' : '')); }
+  let saving = false;
+  acts.dubsave = async () => {
+    if (saving) return;
+    saving = true; replay();
+    try {
+      const f = await dubFile(clipBy(S.round.clip), S.round.takes);
+      const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(f), download: f.name });
+      document.body.append(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
+      toast('نزل الفيديو بأصواتكم.');
+    } catch (e) { console.warn('save', e); toast('لم يكتمل تجهيز الفيديو. جرّب مرة ثانية.'); }
+    saving = false;
+    if (S && !el().hidden) replay();
+  };
 
   setInterval(() => {
     if (!S || !screen || S.mode !== 'dub' || S.phase !== 'read' || !screen.run) return;
@@ -344,10 +450,10 @@ const Dub = (() => {
     /** عاد الاتصال: نعيد إرسال ما لم يصل. */
     resend() { for (const x of unsent.values()) x.sent = 0; },
     sync() {
-      const on = !!S && S.mode === 'dub' && !!S.round && !S.round.void && !!S.round.clip && ['act', 'read', 'vote', 'result'].includes(S.phase);
+      const on = !!S && S.mode === 'dub' && !!S.round && !S.round.void && !!S.round.clip && ['act', 'read', 'vote', 'result', 'end'].includes(S.phase) && (S.phase !== 'end' || !!(S.round.takes || []).length);
       el().hidden = !on;
       if (!on) {
-        if (key) { halt(); own.clear(); unsent.clear(); Studio.takes.clear(); Voice.disarm(); key = ''; }
+        if (key) { halt(); own.clear(); unsent.clear(); Studio.takes.clear(); shut(); key = ''; }
         return;
       }
       build();
@@ -364,12 +470,13 @@ const Dub = (() => {
         Studio.song(c).catch(() => {});
         if (S.phase === 'act') {
           if (S.me.lines && S.me.lines.length && !S.me.fin) {
-            Voice.arm().catch(() => {});
+            Recorder.shut = false;
+            Recorder.open().catch(() => {});
             const first = S.me.lines.findIndex((n) => !has(n));
             go(first < 0 ? 0 : first);
           }
         } else {
-          Voice.disarm();
+          shut();
           paint(part('dtop'), ''); paint(part('dline'), ''); replay();
           if (S.phase === 'read' && !S.pause) together();
           if (S.phase !== 'read') screen.still(0);
@@ -414,7 +521,7 @@ party.dub = {
     if (r.void) return box(esc(r.void), '', nextBtn());
     const top = Math.max(...r.acted.map((id) => r.fans[id].length));
     const wins = r.acted.filter((id) => r.fans[id].length === top);
-    return box(top ? `نجم الدوبلاج: ${wins.map((id) => esc(r.names[id])).join(' و')}` : 'ولا واحد صوّت', top ? 'كل صوت نقطة.' : '', nextBtn()) + stars(true) + credit(clipBy(r.clip));
+    return box(top ? `نجم الدوبلاج: ${wins.map((id) => esc(r.names[id])).join(' و')}` : 'ولا واحد صوّت', top ? 'كل صوت نقطة.' : '', nextBtn() + btn('dubsave', 'down', 'نزّل الفيديو', 'ghost')) + stars(true) + credit(clipBy(r.clip));
   }
 };
 party.dub.end = () => screens.end();

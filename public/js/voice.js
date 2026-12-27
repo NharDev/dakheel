@@ -213,14 +213,14 @@ const Voice = (() => {
   };
   api.scale = (level) => Math.max(0, Math.min(100, ((20 * Math.log10(Math.max(level, 1e-5)) + 70) / 60) * 100));
 
-  async function grab(deviceId) {
+  async function grab(deviceId, own) {
     const c = Prefs.sound;
-    const audio = { channelCount: 1, echoCancellation: c.echo, autoGainControl: c.agc, noiseSuppression: c.noise === 'basic' || (c.noise === 'pro' && !brainReady) };
+    const audio = own ? { ...own } : { channelCount: 1, echoCancellation: c.echo, autoGainControl: c.agc, noiseSuppression: c.noise === 'basic' || (c.noise === 'pro' && !brainReady) };
     if (deviceId) audio.deviceId = { exact: deviceId };
     try {
       return await navigator.mediaDevices.getUserMedia({ audio });
     } catch (e) {
-      if (deviceId && e.name !== 'NotAllowedError') { api.onnotice?.('المايك الذي اخترته غير متاح، فاستعملنا الافتراضي.'); return grab(''); }
+      if (deviceId && e.name !== 'NotAllowedError') { api.onnotice?.('المايك الذي اخترته غير متاح، فاستعملنا الافتراضي.'); return grab('', own); }
       if (e.name === 'NotAllowedError') throw new Error('لم يُسمح بالمايك. فعّله من إعدادات الموقع في المتصفح.');
       if (e.name === 'NotFoundError') throw new Error('لا يوجد مايك موصول بالجهاز.');
       throw new Error('المايك مشغول في برنامج آخر أو لا يعمل.');
@@ -276,7 +276,7 @@ const Voice = (() => {
       const low = new BiquadFilterNode(ctx, { type: 'lowpass', frequency: 7200 });
       const node = new AudioWorkletNode(ctx, 'capture', { numberOfOutputs: 0 });
       end.connect(low).connect(node);
-      node.port.onmessage = ({ data }) => { if (g === (mic || probe)) api.ontake?.(data); if (g === mic) onFrame(data); };
+      node.port.onmessage = ({ data }) => { if (g === mic) onFrame(data); };
       stream.getAudioTracks()[0].onended = () => { if (g === mic) { api.onnotice?.('انفصل المايك، نعيد وصله.'); api.apply('mic'); } };
       return g;
     } catch (e) { dispose(g); throw e; }
@@ -299,7 +299,6 @@ const Voice = (() => {
   }
 
   // التشغيل وتغيير الإعدادات بالدور، كي لا يُفتح مايكان معًا
-  let armed = false; // المايك مفتوح للدوبلاج
   let probe = null; // تجربة المايك من الإعدادات وهو مغلق في الروم
   let line = Promise.resolve();
   const inLine = (fn) => { const r = line.then(fn); line = r.catch(() => {}); return r; };
@@ -349,7 +348,7 @@ const Voice = (() => {
   const sink = (a) => { if (api.canPickOut) a.setSinkId(Prefs.sound.out).catch(() => a.setSinkId('').catch(() => {})); };
   api.devices = async () => (navigator.mediaDevices?.enumerateDevices ? navigator.mediaDevices.enumerateDevices().catch(() => []) : []);
   navigator.mediaDevices?.addEventListener?.('devicechange', () => { setOut(); api.ondevices?.(); });
-  Object.defineProperty(api, 'testing', { get: () => (!!probe && !armed) || !!(mic && mic.tested) });
+  Object.defineProperty(api, 'testing', { get: () => !!probe || !!(mic && mic.tested) });
   api.test = (on) => inLine(async () => {
     if (!on) {
       api.monitor(false);
@@ -360,12 +359,10 @@ const Voice = (() => {
     if (mic) mic.tested = true; else if (!probe) probe = await build();
     return true;
   });
-  /** للدوبلاج: يفتح المايك للتسجيل وحده، ولا يصل صوته إلى الروم. */
-  api.ontake = null;
-  api.arm = () => inLine(async () => { if (!mic && !probe) { probe = await build(); armed = true; } });
-  api.disarm = () => inLine(async () => { if (armed && probe) { dispose(probe); probe = null; } armed = false; });
-  /** كم مقطعًا (40 مللي ثانية) يسبق فيها الالتقاط الكلام: العزل الذكي أبطأ. */
-  api.lag = () => ((mic || probe)?.engine === 'dfn3' ? 3 : 1);
+  /** مايك خام للدوبلاج، بلا مسار المكالمات. */
+  api.grab = (own) => { if (!navigator.mediaDevices || !window.AudioWorkletNode) throw new Error('المايك يحتاج رابط https ومتصفحًا حديثًا.'); return grab(Prefs.sound.mic, own); };
+  /** بعض الجوالات توقف مايك الروم حين يُفتح غيره، فنعيد وصله. */
+  api.heal = () => { const t = mic && mic.stream.getAudioTracks()[0]; if (t && (t.muted || t.readyState === 'ended')) api.apply('mic'); };
   api.monitor = (on) => {
     const g = mic || probe;
     if (!g) return;
