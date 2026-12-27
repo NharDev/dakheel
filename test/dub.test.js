@@ -6,7 +6,7 @@ const fs = require('fs');
 const path = require('path');
 const v8 = require('v8');
 const g = require('../src/game');
-const { CLIPS, castOf, RATE } = require('../src/dub');
+const { CLIPS, deal, teamsOf, spanOf, RATE } = require('../src/dub');
 
 const dev = () => crypto.randomBytes(16).toString('hex');
 function table(n = 4, opts) {
@@ -29,27 +29,78 @@ test('المقاطع: 15 على الأقل، وكل جملة داخل المقط
     let last = 0;
     for (const l of c.lines) {
       assert.ok(l.s >= last - 0.001 && l.e > l.s && l.e <= c.dur + 0.01, `${c.id}: ${l.en}`);
-      assert.ok(l.en && l.ar && c.cast[l.c], c.id);
+      assert.ok((l.en || l.x) && l.ar && c.cast[l.c], c.id);
+      assert.equal(!!l.x, l.c >= c.core, c.id);
+      assert.ok(l.e - l.s <= 9, `${c.id}: ${l.ar}`);
       last = l.e;
     }
-    assert.ok(c.cast.length >= 2 && c.cast.every((_, i) => c.lines.some((l) => l.c === i)), c.id);
+    assert.ok(c.core >= 1 && c.cast.length >= 4 && c.cast.every((_, i) => c.lines.some((l) => l.c === i)), c.id);
     assert.ok(c.from && c.by && /^[a-f0-9]{6}$/.test(c.v));
-    for (const x of ['mp4', 'm4a', 'webp']) assert.ok(fs.statSync(path.join(__dirname, `../public/dub/${c.id}.${x}`)).size > 3000, `${c.id}.${x}`);
+    for (const x of ['mp4', 'm4a', 'webp']) assert.ok(fs.statSync(path.join(__dirname, `../public/dub/${c.id}.${x}`)).size > 1200, `${c.id}.${x}`);
   }
 });
 
-test('التوزيع: لكل لاعب جملة على الأقل مهما كان العدد، ولا تبقى جملة بلا صاحب، ولا تنقسم شخصية بلا سبب', () => {
-  for (const c of CLIPS) for (let n = 3; n <= 12; n++) {
+test('التوزيع: كل دور لشخص واحد، ولكل لاعب دور، والشخصيات كلها مأخوذة مهما كان العدد', () => {
+  for (const c of CLIPS) for (let n = 1; n <= 12; n++) {
     const ids = Array.from({ length: n }, (_, i) => `p${i}`);
-    const by = castOf(c, ids);
-    assert.equal(by.length, c.lines.length);
-    assert.ok(by.every((l) => l.length >= 1 && new Set(l).size === l.length), c.id);
-    assert.equal(new Set(by.flat()).size, n, `${c.id} ${n}`);
-    if (n <= c.lines.length) assert.ok(by.every((l) => l.length === 1), `${c.id} ${n}`);
+    const teams = teamsOf(c, ids);
+    assert.deepEqual(teams.flatMap((t) => t.ids).sort(), [...ids].sort());
+    const sizes = teams.map((t) => t.ids.length);
+    assert.ok(Math.max(...sizes) - Math.min(...sizes) <= 1);
+    for (const t of teams) {
+      assert.deepEqual([...new Set(t.by.filter(Boolean))].sort(), [...t.ids].sort(), `${c.id} ${n}`);
+      c.cast.forEach((_, k) => assert.equal(new Set(c.lines.map((l, i) => (l.c === k ? t.by[i] : null)).filter((v) => v !== null)).size, 1, `${c.id} ${n}: ${c.cast[k]}`));
+      assert.ok(c.lines.every((l, i) => l.x || t.by[i]), c.id);
+      if (t.ids.length <= c.core) assert.ok(c.lines.every((l, i) => !l.x || !t.by[i]), c.id);
+    }
+    if (n <= c.core) { const by = deal(c, ids, true); ids.forEach((id) => assert.equal(new Set(c.lines.filter((_, i) => by[i] === id).map((l) => l.c)).size, 1)); }
   }
-  const three = CLIPS.find((c) => c.cast.length === 3);
-  const by = castOf(three, ['a', 'b', 'c']);
-  three.lines.forEach((l, i) => assert.deepEqual(by[i], by[three.lines.findIndex((x) => x.c === l.c)]));
+});
+
+test('العرض يبدأ من الراوي وينتهي بالمعلّق فقط إذا سجّلا', () => {
+  const c = CLIPS[0];
+  assert.deepEqual(spanOf(c, () => false), [c.from0, c.to0]);
+  assert.deepEqual(spanOf(c, (i) => !c.lines[i].x), [c.from0, c.to0]);
+  const at = (name) => (i) => c.cast[c.lines[i].c] === name;
+  assert.deepEqual(spanOf(c, at('الراوي')), [0, c.to0]);
+  assert.ok(spanOf(c, at('المعلّق'))[1] > c.to0 + 4 && spanOf(c, at('الإعلان'))[1] <= c.dur);
+});
+
+test('العدد لا يناسب المشهد: المضيف يقرر التأقلم، أو من يمثّل والباقي جمهور، أو مشهدًا ثانيًا', () => {
+  const t = table(5);
+  pick(t, 'robot'); // شخصيتان وخمسة لاعبين
+  assert.equal(t.room.phase, 'vote'); assert.equal(t.v(1).round.stage, 'cast'); assert.equal(t.v(1).round.clip, 'robot');
+  assert.ok((g.act(t.room, t.ps[1], 'cast', { how: 'all' }) || { error: 1 }).error);
+  assert.equal(g.act(t.room, t.ps[1], 'vote', { id: 'ice' }), null);
+  assert.ok(g.act(t.room, t.host, 'cast', { how: 'few', ids: t.ps.map((p) => p.id) }).error);
+  g.act(t.room, t.host, 'cast', { how: 'back' }); assert.equal(t.v(0).round.stage, 'pick');
+  pick(t, 'robot');
+  const two = [t.ps[1].id, t.ps[3].id];
+  assert.ok(g.act(t.room, t.host, 'cast', { how: 'few', ids: two }).ok);
+  assert.equal(t.room.phase, 'act');
+  assert.equal(t.v(0).me.lines.length, 0); assert.ok(t.v(1).me.lines.length && t.v(3).me.lines.length);
+  assert.equal(g.act(t.room, t.ps[0], 'fin', { on: true }), null);
+  for (const i of [1, 3]) { recordAll(t, t.ps[i]); g.act(t.room, t.ps[i], 'fin', { on: true }); }
+  assert.equal(t.room.phase, 'read'); expire(t.room);
+  t.ps.forEach((p, i) => assert.ok(g.act(t.room, p, 'vote', { id: i === 1 ? two[1] : two[0] }).ok)); // الجمهور يصوّت
+  assert.equal(t.room.phase, 'result'); assert.equal(t.ps[1].score, 4);
+});
+
+test('التأقلم مع عدد كبير: فريقان، ولكل فريق عرض وحده', () => {
+  const t = table(9);
+  pick(t, 'robot'); expire(t.room); // المضيف لم يرد: نتأقلم
+  assert.equal(t.room.phase, 'act'); assert.equal(t.r().teams.length, 2);
+  t.ps.forEach((p) => { assert.ok(g.view(t.room, p).me.lines.length); recordAll(t, p); });
+  t.ps.forEach((p) => g.act(t.room, p, 'fin', { on: true }));
+  assert.equal(t.room.phase, 'read'); assert.equal(t.v(0).round.part, 0);
+  expire(t.room); assert.equal(t.room.phase, 'read'); assert.equal(t.v(0).round.part, 1);
+  assert.equal(t.v(0).round.spans.length, 2);
+  expire(t.room); assert.equal(t.room.phase, 'vote'); assert.equal(t.v(0).round.stage, 'best');
+});
+
+test('بلا سؤال: التأقلم يبدأ وحده', () => {
+  const t = table(3, { ask: false }); pick(t, 'hammer'); assert.equal(t.room.phase, 'act');
+  assert.ok(t.ps.every((_, i) => t.v(i).me.lines.length >= 3));
 });
 
 test('جولة كاملة: تصويت، ثم صمت تام وتسجيل، ثم عرض للكل، ثم نقاط', () => {
@@ -57,8 +108,8 @@ test('جولة كاملة: تصويت، ثم صمت تام وتسجيل، ثم �
   assert.equal(t.room.phase, 'vote'); assert.equal(t.v(0).round.stage, 'pick');
   assert.ok(g.hears(t.room, t.ps[0], t.ps[1]));
   assert.equal(g.act(t.room, t.ps[0], 'vote', { id: 'ما في هيك' }), null);
-  pick(t, 'fired');
-  assert.equal(t.room.phase, 'act'); assert.equal(t.r().clip, 'fired');
+  pick(t, 'aot');
+  assert.equal(t.room.phase, 'act'); assert.equal(t.r().clip, 'aot');
   for (const a of t.ps) for (const b of t.ps) assert.ok(!g.hears(t.room, a, b));
   assert.ok(g.act(t.room, t.ps[0], 'chat', { text: 'مرحبا' }).error);
   // جملة غيري، وتسجيل تالف أو أطول من الجملة: مرفوض
@@ -84,7 +135,7 @@ test('جولة كاملة: تصويت، ثم صمت تام وتسجيل، ثم �
   t.ps.forEach((p) => g.act(t.room, p, 'fin', { on: true }));
   assert.equal(t.room.phase, 'read');
   const v = t.v(1).round;
-  assert.equal(v.takes.length, CLIPS.find((c) => c.id === 'fired').lines.length);
+  assert.equal(v.takes.length, CLIPS.find((c) => c.id === 'aot').lines.filter((l) => !l.x).length);
   assert.ok(g.hears(t.room, t.ps[0], t.ps[1]));
   assert.equal(g.act(t.room, t.ps[0], 'take', { round: id, n: mine[0], pcm: pcm() }), null);
   // تحديث الموقع وسط العرض لا يضيّع التسجيلات
@@ -101,7 +152,7 @@ test('جولة كاملة: تصويت، ثم صمت تام وتسجيل، ثم �
 });
 
 test('كتم العرض، وانتهاء الوقت، وخروج لاعب، ومن لم يسجل أحد', () => {
-  const t = table(4, { quiet: true, rounds: 2 });
+  const t = table(4, { quiet: true, rounds: 2, ask: false });
   expire(t.room); // بلا أصوات: مقطع عشوائي
   assert.equal(t.room.phase, 'act');
   const first = t.r().clip;

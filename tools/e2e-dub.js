@@ -7,8 +7,8 @@ const { open } = require('./browser');
 const [out = require('os').tmpdir(), live = ''] = process.argv.slice(2);
 // المايك الوهمي يتكلم كلامًا حقيقيًا (صوت أحد المشاهد)، فنقارن ما سُجّل بالأصل
 const voice = path.join(out, 'voice.wav');
-const clip0 = require('../src/clips').find((c) => c.id === 'fired') || require('../src/clips')[0];
-execFileSync('ffmpeg', ['-v', 'error', '-y', '-i', path.join(__dirname, `../public/dub/${clip0.id}.m4a`), '-ac', '1', '-ar', '48000', voice]);
+const clip0 = require('../src/clips').find((c) => c.id === 'robot');
+execFileSync('ffmpeg', ['-v', 'error', '-y', '-i', path.join(__dirname, `../public/dub/${clip0.id}.m4a`), '-af', 'pan=mono|c0=c0,atrim=6,asetpts=PTS-STARTPTS,highpass=f=120,highpass=f=120,volume=0.8', '-ar', '48000', voice]);
 process.env.FAKE_WAV = voice;
 const pcmOf = (f, rate, ...more) => { const b = execFileSync('ffmpeg', ['-v', 'error', '-i', f, ...more, '-ac', '1', '-ar', String(rate), '-f', 's16le', '-'], { maxBuffer: 1e9 }); return Float32Array.from(new Int16Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.length)), (x) => x / 32768); };
 /** أفضل موضع لمقطع x داخل y، وكم يشبهه من 0 إلى 1. */
@@ -20,7 +20,25 @@ function match(x, y, from = 0, to = y.length - x.length) {
   return best;
 }
 const thin = (x, k) => Float32Array.from({ length: Math.floor(x.length / k) }, (_, i) => { let s = 0; for (let j = 0; j < k; j++) s += x[i * k + j]; return s / k; });
-const PORT = 7896;
+/** لاعب آلي: يرفع تسجيلًا لكل جمله ثم يقول خلّصت. */
+function bot(code, name, pcm) {
+  const ws = new (require('ws').WebSocket)(base.replace(/^http/, 'ws'));
+  const say = (type, payload = {}) => ws.send(JSON.stringify({ type, payload }));
+  let last = ''; let token = '';
+  ws.on('open', () => say('join', { device: require('crypto').randomBytes(16).toString('hex'), code, name, look: 1000 }));
+  ws.on('message', async (raw, bin) => {
+    if (bin) return;
+    const { type, payload: s } = JSON.parse(raw);
+    if (s && s.token) token = s.token;
+    if (type === 'state' && s.phase === 'vote' && s.round.stage === 'pick' && !s.me.vote) { say('vote', { id: 'yowai' }); return; }
+    if (type !== 'state' || s.phase !== 'act' || last === s.round.id || !s.me.lines) return;
+    last = s.round.id;
+    const body = Buffer.from(Int16Array.from(pcm.subarray(0, 48000), (x) => x * 32767).buffer);
+    for (const n of s.me.lines) { const r = await fetch(`${base}/v/${code}/${s.round.id}/${n}`, { method: 'POST', headers: { 'X-Seat': token }, body }); if (!r.ok) console.log(name, r.status, await r.text()); }
+    say('fin', { on: true });
+  });
+}
+const PORT = 7899;
 const base = live || `http://localhost:${PORT}`;
 let srv;
 if (!live) srv = spawn(process.execPath, ['server.js'], { cwd: path.join(__dirname, '..'), stdio: 'inherit', env: { ...process.env, PORT, SNAP: '' } });
@@ -42,14 +60,24 @@ open(out, async ({ page, ok, wait, errors }) => {
   await a.ev("document.querySelector('#bar [data-act=start]').click()");
   ok('الاختيار', await a.until("S.phase==='vote'&&document.querySelectorAll('.clip').length>=15"));
   ok('كل الصور المصغرة تفتح', await a.until("(document.querySelectorAll('.clip img').forEach(i=>i.loading='eager'),[...document.querySelectorAll('.clip img')].every(i=>i.naturalWidth))"));
-  await b.ev("say('vote',{id:'popeye-who'})"); await wait(300); await both('d1-pick'); await flat('الاختيار');
+  await b.ev("say('vote',{id:'robot'})"); await wait(300); await both('d1-pick'); await flat('الاختيار');
   // المعاينة: صورة تتحرك وصوت
-  await a.ev("openDialog('clip',{id:'fired'})");
-  ok('المعاينة تعمل بالصوت', await a.until("$('#dlg video').currentTime>1.2&&Studio.live()")); await a.shot('d2-preview');
+  await a.ev("openDialog('clip',{id:'smoke'})");
+  ok('المعاينة تعمل بالصوت', await a.until("$('#dlg video').currentTime>7.2&&Studio.live()")); await a.shot('d2-preview');
   await a.ev('close()'); await wait(200); ok('إغلاقها يوقفها', await a.ev("return $('#dlg video').paused"));
-  await a.ev("document.querySelector('[data-id=popeye-who].pickclip').click()"); await c.ev("say('vote',{id:'popeye-who'})");
-  ok('التسجيل بدأ بالمقطع الفائز', await a.until("S.phase==='act'&&S.round.clip==='popeye-who'"));
+  await a.ev("document.querySelector('[data-id=robot].pickclip').click()"); await c.ev("say('vote',{id:'robot'})");
+  // ثلاثة لاعبين وشخصيتان: المضيف يقرر
+  ok('سؤال المضيف: عددكم أكثر', await a.until("S.phase==='vote'&&S.round.stage==='cast'&&document.querySelectorAll('.opt1').length===2&&document.querySelectorAll('.crew button').length===3"));
+  ok('غير المضيف يرى الخيارات بلا أزرار', await c.ev("return document.querySelectorAll('.opt1').length===2&&!$('[data-act=dubcast]')"));
+  await wait(300); await both('d2a-many'); await flat('التوزيع');
+  await a.ev("$('[data-how=back]').click()"); ok('مشهد ثانٍ', await a.until("S.round.stage==='pick'&&document.querySelector('.clip')"));
+  for (const p of P) await p.ev("say('vote',{id:'smoke'})");
+  ok('سؤال المضيف: عددكم أقل', await a.until("S.round.stage==='cast'&&S.round.clip==='smoke'&&!$('.crew')")); await wait(300); await both('d2b-less');
+  await a.ev("$('[data-how=back]').click()"); await a.until("S.round.stage==='pick'"); for (const p of P) await p.ev("say('vote',{id:'robot'})");
+  await a.until("S.round.stage==='cast'&&$('[data-how=all]')"); await wait(200); await a.ev("$('[data-how=all]').click()");
+  ok('التسجيل بدأ بالمقطع الفائز', await a.until("S.phase==='act'&&S.round.clip==='robot'"));
   ok('صمت تام: لا كلام ولا محادثة', (await Promise.all(P.map((p) => p.ev("return !S.me.speak&&!S.me.chat&&!S.me.to.length")))).every(Boolean));
+  ok('كل دور لشخص واحد، وأحدهم الراوي', await a.ev("const r=Object.values(S.round.teams[0].roles).flat();return S.round.teams.length===1&&r.length===3&&new Set(r).size===3&&r.includes(2)"));
   ok('الأصلي يُسمع وحده عند الوصول', await a.until("Dub.state==='listen'&&!$('#dub video').paused", 6000)); await wait(350); await both('d3-act'); await flat('التسجيل');
   // قياس: هل يظهر المايك في التسجيل؟ كل لاعب يسجل كل جمله بالأزرار
   const rec = async (p, i) => {
@@ -65,13 +93,17 @@ open(out, async ({ page, ok, wait, errors }) => {
   };
   await Promise.all(P.map(rec));
   // الجودة: ما يرجع من السيرفر مقابل ما قيل في المايك
-  const said = pcmOf(voice, 32000);
+  // نفس مرشح المسجّل (70 هرتز)، وإلا اختلف طور الصوت العميق
+  const said = pcmOf(voice, 32000, '-af', 'highpass=f=70:t=q:w=1.122');
   for (const p of P) {
     const raw = await p.ev("const n=S.me.lines[0];const b=new Uint8Array(await (await fetch(`/v/${S.code}/${S.me.takes[n]}`)).arrayBuffer());let s='';for(let i=0;i<b.length;i+=8192)s+=String.fromCharCode(...b.subarray(i,i+8192));return btoa(s)");
     const b = Buffer.from(raw, 'base64');
     const take = Float32Array.from(new Int16Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.length)), (x) => x / 32768);
     fs.writeFileSync(path.join(out, `take-${P.indexOf(p)}.s16`), b);
-    const one = take.subarray(16000, 16000 + 24000);
+    const loud = (a) => take.subarray(a, a + 16000).reduce((n, v) => n + v * v, 0); // أعلى نصف ثانية: الصمت لا يُقارن
+    let from = 0;
+    for (let a = 0; a + 16000 <= take.length; a += 3200) if (loud(a) > loud(from)) from = a;
+    const one = take.subarray(from, from + 16000);
     const [l] = match(thin(one, 16), thin(said, 16));
     const [, r] = match(one, said, (l - 2) * 16, (l + 2) * 16);
     ok(`${p.name}: التسجيل مطابق لصوته`, r > 0.97, `${r.toFixed(4)}، ${(take.length / 32000).toFixed(2)} ث`);
@@ -85,30 +117,30 @@ open(out, async ({ page, ok, wait, errors }) => {
   await Promise.all([a, c].map((p) => p.ev(tap)));
   await b.ev("say('fin',{on:true})"); await c.ev("say('fin',{on:true})");
   ok('العرض بدأ عند الكل', (await Promise.all(P.map((p) => p.until("S.phase==='read'")))).every(Boolean)); await wait(800); await both('d8-lead');
-  await a.until('Dub.screen.run&&Dub.screen.run.clock()>2'); await both('d9-watch'); await flat('العرض');
+  await a.until('Dub.screen.run&&Dub.screen.run.clock()>8'); await both('d9-watch'); await flat('العرض');
   const at = await Promise.all([a, c].map((p) => p.ev('return [Dub.screen.run.clock(),$("#dub video").currentTime,Date.now()]')));
   ok('الكل في نفس اللحظة', Math.abs((at[0][0] - at[0][2] / 1000) - (at[1][0] - at[1][2] / 1000)) < 0.25, JSON.stringify(at.map((x) => x.slice(0, 2))));
   ok('الصورة مع الساعة', at.every((x) => Math.abs(x[0] - x[1]) < 0.35));
-  await a.until('Dub.screen.run&&Dub.screen.run.clock()>14.5', 20000); await both('d10-watch');
+  await a.until('Dub.screen.run&&Dub.screen.run.clock()>14.8', 20000); await both('d10-watch');
   ok('التصويت بعد العرض', await a.until("S.phase==='vote'&&S.round.stage==='best'", 30000));
   for (const p of [a, c]) {
-    const m = await p.ev("const L=CATALOG.CLIPS.find(c=>c.id==='popeye-who').lines;return L.map(l=>+Math.max(0,...log.filter(x=>x[0]>l.s&&x[0]<l.e+.3).map(x=>x[1])).toFixed(2))");
+    const m = await p.ev("const L=CATALOG.CLIPS.find(c=>c.id==='robot').lines.filter(l=>l.c<3);return L.map(l=>+Math.max(0,...log.filter(x=>x[0]>l.s&&x[0]<l.e+.3).map(x=>x[1])).toFixed(2))");
     ok(`${p.name} سمع كل الجمل المدبلجة`, m.every((x) => x > 0.05), JSON.stringify(m));
     const drift = await p.ev('return Math.max(...log.filter(x=>x[0]>1&&x[0]<21).map(x=>Math.abs(x[0]-x[2])))'); ok(`${p.name} الصورة لا تتأخر`, drift < 0.6, drift.toFixed(2));
   }
   await wait(300); await both('d11-best');
   // الفيديو المحمّل: يفتح، وفيه صورة وصوت بنفس طول المشهد، وصوته غير متأخر
   for (const mode of ['mp4', 'mov']) {
-    const enc = await a.ev(`${mode === 'mov' ? 'const K=window.AudioEncoder;window.AudioEncoder=undefined;' : ''}const f=await dubFile(clipBy(S.round.clip),S.round.takes);${mode === 'mov' ? 'window.AudioEncoder=K;' : ''}const b=new Uint8Array(await f.arrayBuffer());let s='';for(let i=0;i<b.length;i+=8192)s+=String.fromCharCode(...b.subarray(i,i+8192));return [f.name,btoa(s)]`);
+    const enc = await a.ev(`${mode === 'mov' ? 'const K=window.AudioEncoder;window.AudioEncoder=undefined;' : ''}const f=await dubFile(clipBy(S.round.clip),S.round.takes,S.round.spans[0]);${mode === 'mov' ? 'window.AudioEncoder=K;' : ''}const b=new Uint8Array(await f.arrayBuffer());let s='';for(let i=0;i<b.length;i+=8192)s+=String.fromCharCode(...b.subarray(i,i+8192));return [f.name,btoa(s)]`);
     const file = path.join(out, `dub.${mode}`);
     ok(`التحميل ${mode}`, enc[0].endsWith(mode), enc[0]);
     fs.writeFileSync(file, Buffer.from(enc[1], 'base64'));
     const info = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-show_streams', '-show_format', '-of', 'json', file]));
-    const C = require('../src/clips').find((x) => x.id === 'popeye-who');
-    ok('فيه صورة وصوت', info.streams.map((s) => s.codec_name).join() === `h264,${mode === 'mp4' ? 'aac' : 'pcm_s16le'}` && Math.abs(info.format.duration - C.dur) < 0.2, info.streams.map((s) => `${s.codec_name} ${s.duration}`).join('، '));
-    const gap = pcmOf(path.join(__dirname, '../public/dub/popeye-who.m4a'), 8000).subarray(15.2 * 8000, 16.6 * 8000);
-    const [l, r] = match(gap, pcmOf(file, 8000), 15 * 8000, 15.5 * 8000);
-    ok('الصوت مع الصورة', r > 0.95 && Math.abs(l / 8000 - 15.2) < 0.03, `${Math.round((l / 8000 - 15.2) * 1000)} مللي ثانية، تطابق ${r.toFixed(3)}`);
+    const C = require('../src/clips').find((x) => x.id === 'robot');
+    ok('فيه صورة وصوت', info.streams.map((s) => s.codec_name).join() === `h264,${mode === 'mp4' ? 'aac' : 'pcm_s16le'}` && Math.abs(info.format.duration - C.to0) < 0.2, info.streams.map((s) => `${s.codec_name} ${s.duration}`).join('، '));
+    const gap = pcmOf(path.join(__dirname, '../public/dub/robot.m4a'), 8000, '-af', 'pan=mono|c0=c0').subarray(16.5 * 8000, 18 * 8000);
+    const [l, r] = match(gap, pcmOf(file, 8000), 16.2 * 8000, 16.8 * 8000);
+    ok('الصوت مع الصورة', r > 0.95 && Math.abs(l / 8000 - 16.5) < 0.03, `${Math.round((l / 8000 - 16.5) * 1000)} مللي ثانية، تطابق ${r.toFixed(3)}`);
   }
   await a.ev("document.querySelector('[data-act=dubagain]').click()"); ok('إعادة المشهد', await a.until("$('#dub video').currentTime>1&&!$('#dub video').paused", 6000));
   await a.ev("document.querySelector('#play .card:not([disabled])').click()"); const pick = await a.ev('return S.players.find(p=>p.name==="كريم").id'); await wait(200);
@@ -116,5 +148,20 @@ open(out, async ({ page, ok, wait, errors }) => {
   ok('النتيجة', await a.until("S.phase==='result'")); await wait(900); await a.shot('d12-star'); await wait(3600); await both('d13-result'); await flat('النتيجة');
   ok('كريم أخذ نقطتين', await a.ev("return S.players.find(p=>p.name==='كريم').score===2"));
   await a.ev("say('skip')"); ok('النهاية', await a.until("S.phase==='end'")); ok('المايك أُغلق بعد التسجيل', await b.ev('return !Voice.on&&!Recorder.on'));
+  // عدد أكبر من كل أدوار المشهد: فريقان، ونسختان
+  if (!live) {
+    await b.ev("say('leave')"); await wait(400);
+    await a.ev("say('lobby')"); await a.until("S.phase==='lobby'");
+    for (let i = 0; i < 4; i++) bot(code, `آلي ${i + 1}`, pcmOf(voice, 32000));
+    ok('دخل الآليون', await a.until('S.players.filter(p=>p.on).length>=6')); await wait(300);
+    await a.ev("say('start')"); await a.until("S.phase==='vote'"); for (const p of [a, c]) await p.ev("say('vote',{id:'yowai'})");
+    ok('التأقلم يقترح فريقين', await a.until("S.round.stage==='cast'&&$('.opt1').textContent.includes('فريقين')")); await wait(200); await a.shot('d14-teams'); await a.ev("$('[data-how=all]').click()");
+    ok('فريقان', await a.until("S.phase==='act'&&S.round.teams.length===2")); await wait(500);
+    await Promise.all([a, c].map(async (p) => { for (const n of await p.ev('return S.me.lines')) await p.ev(`await fetch('/v/'+S.code+'/'+S.round.id+'/${n}',{method:'POST',headers:{'X-Seat':session.token},body:new Int16Array(32000).map((_,i)=>8000*Math.sin(i/9))})`); await p.ev("say('fin',{on:true})"); }));
+    ok('نسخة الفريق الأول', await a.until("S.phase==='read'&&S.round.part===0", 15000)); await a.until('Dub.screen.run&&Dub.screen.run.clock()>1'); await a.shot('d15-team1');
+    ok('ثم نسخة الفريق الثاني', await a.until("S.phase==='read'&&S.round.part===1&&Dub.screen.run&&Dub.screen.run.clock()>7", 45000)); await a.shot('d16-team2');
+    ok('ثم التصويت، وزر لكل نسخة', await a.until("S.phase==='vote'&&document.querySelectorAll('.parts button').length===2", 45000)); await a.ev("$('.parts [data-i=\"0\"]').click()"); await wait(500);
+    ok('الزر يشغّل نسخة الأول', await a.ev("return $('.parts [data-i=\"0\"]').getAttribute('aria-pressed')==='true'&&!!Dub.screen.run")); await both('d17-parts');
+  }
   ok('لا أخطاء في المتصفحات', !errors.length, errors.slice(0, 3).join(' | '));
 });

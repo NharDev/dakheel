@@ -31,6 +31,7 @@ const Mp4 = (() => {
 
   /**
    * a: { rate, ch, frames, skip, aac: { asc, chunks } } أو { rate, ch, frames, pcm }.
+   * from و len: الجزء المعروض من الفيديو بالثواني.
    * skip: عينات فارغة يضعها المشفّر في البداية، ويتجاوزها المشغّل.
    */
   function track(a, id, scale, offset) {
@@ -52,6 +53,21 @@ const Mp4 = (() => {
         boxOf('minf', full('smhd', 0, u32(0)), boxOf('dinf', full('dref', 0, u32(1), full('url ', 1))),
           boxOf('stbl', full('stsd', 0, u32(1), stsd), full('stts', 0, u32(1, n, a.aac ? 1024 : 1)), full('stsc', 0, u32(1, 1, n, 1)), sizes, full('stco', 0, u32(1, offset))))));
   }
+  /** يعرض المشغّل جزءًا من الفيديو فقط: من a.from ولمدة a.len. لا تُحذف الصورة، بل يتجاوزها. */
+  function trim(b, scale, a) {
+    const v = new DataView(b.buffer, b.byteOffset);
+    const one = (type, from, to) => [...boxes(b, from, to)].find((x) => x.type === type);
+    const len = Math.round(a.len * scale);
+    v.setUint32(one('mvhd', 0, b.length).at + 24, len);
+    const trak = one('trak', 0, b.length);
+    v.setUint32(one('tkhd', trak.at + 8, trak.end).at + 28, len);
+    const edts = one('edts', trak.at + 8, trak.end);
+    const mdia = one('mdia', trak.at + 8, trak.end);
+    const elst = edts && one('elst', edts.at + 8, edts.end);
+    if (!elst) throw new Error('elst');
+    v.setUint32(elst.at + 16, len);
+    v.setUint32(elst.at + 20, v.getUint32(elst.at + 20) + Math.round(a.from * v.getUint32(one('mdhd', mdia.at + 8, mdia.end).at + 20)));
+  }
   function add(file, a) {
     const src = new Uint8Array(file);
     const top = [...boxes(src, 0, src.length)];
@@ -60,6 +76,7 @@ const Mp4 = (() => {
     const v = new DataView(inner.buffer);
     const mvhd = [...boxes(inner, 0, inner.length)].find((x) => x.type === 'mvhd');
     const scale = v.getUint32(mvhd.at + 20);
+    if (a.len) trim(inner, scale, a);
     const id = v.getUint32(mvhd.end - 4);
     v.setUint32(mvhd.end - 4, id + 1);
     const grow = track(a, id, scale, 0).length;

@@ -44,7 +44,7 @@ module.exports = ({ emit, byId, present, setPhase, log, startTurns, err, OK, fx 
 
   const more = makeMore({ MIN, RESULT_MS, plain, byId, present, setPhase, err, OK, fx, give, draw, any, shuffle, uid, cancel, onOf, tally });
 
-  const dub = makeDub({ MIN, setPhase, err, OK, fx, give, any, uid, cancel, onOf, tally });
+  const dub = makeDub({ MIN, setPhase, err, OK, fx, give, any, uid, cancel, onOf, tally, shuffle });
 
   function start(room, list) {
     room.queue = [];

@@ -1,50 +1,68 @@
 'use strict';
 /**
  * الدوبلاج (dub): تختارون مقطعًا، ثم يسجل كل لاعب جمل شخصيته وحده، ثم يُعرض المشهد بأصواتكم.
- * الجولة: vote (stage: pick) ← act (التسجيل، والكل صامت) ← read (العرض) ← vote (stage: best) ← result.
+ * الجولة: vote (stage: pick) ← [stage: cast] ← act (التسجيل، والكل صامت) ← read (العرض، لكل فريق) ← vote (stage: best) ← result.
+ * stage: cast تظهر فقط حين لا يساوي عدد اللاعبين عدد الشخصيات: المضيف يختار التأقلم أو من يمثّل.
  * التسجيل نفسه 32 كيلوهرتز بلا ضغط ويصل برفع مستقل لا عبر مسار المكالمات، ولا يصل رقمه إلى غير صاحبه قبل العرض.
  */
 const CLIPS = require('./clips');
 
 const LEAD_MS = 5000; // قبل العرض: يكفي لتنزيل التسجيلات
 const TAIL_MS = 1500;
+const CAST_MS = 45_000; // قرار المضيف، ثم نتأقلم وحدنا
 const RATE = 32000; // التسجيل 16 بت بلا ضغط
 const SPARE = 0.6; // ثوانٍ مسموحة بعد نهاية الجملة
 const clipOf = (id) => CLIPS.find((c) => c.id === id);
 
 /**
- * من يقول أي جملة. الشخصية كلها للاعب واحد ما أمكن. إن زاد اللاعبون تُقسم الشخصية الأطول بينهم،
- * وإن زادوا عن الجمل نفسها يقول اثنان الجملة معًا.
+ * يوزع أدوار المشهد على فريق واحد، وكل دور لشخص واحد: لا يقلّد اثنان صوت الشخصية نفسها أبدًا.
+ * العدد مساوٍ: لكل لاعب شخصية. أكثر: يأخذ الزائدون أدوارًا إضافية (راوٍ، مؤثرات، أفكار، معلّق، إعلان).
+ * أقل: يأخذ اللاعب شخصيتين، ونختار الأعدل وما لا يجعله يرد على نفسه. وإن كان solo يبقى الزائد بالصوت الأصلي.
  */
-function castOf(clip, ids) {
-  const by = clip.lines.map(() => []);
-  const parts = clip.cast.map((_, c) => clip.lines.map((l, i) => (l.c === c ? i : -1)).filter((i) => i >= 0)).filter((p) => p.length);
-  while (parts.length < ids.length) {
-    parts.sort((a, b) => b.length - a.length);
-    const big = parts[0];
-    if (big.length < 2) break;
-    parts.splice(0, 1, big.filter((_, i) => i % 2 === 0), big.filter((_, i) => i % 2));
+function deal(clip, ids, solo) {
+  const { core } = clip;
+  const size = clip.cast.map((_, c) => clip.lines.filter((l) => l.c === c).length);
+  const chars = clip.cast.map((_, c) => c).slice(0, core);
+  const k = ids.length;
+  let owner = []; // رقم الدور -> رقم اللاعب
+  if (k >= core || solo) [...chars].sort((x, y) => size[y] - size[x]).concat(clip.cast.map((_, c) => c).slice(core)).slice(0, k).forEach((c, i) => { owner[c] = i; });
+  else {
+    const said = clip.lines.filter((l) => l.c < core).map((l) => l.c);
+    let best = Infinity;
+    for (let code = 0; code < k ** core; code++) {
+      const o = chars.map((c) => Math.floor(code / k ** c) % k);
+      if (new Set(o).size < k) continue;
+      const load = Array(k).fill(0);
+      chars.forEach((c) => { load[o[c]] += size[c]; });
+      const talk = said.filter((c, i) => i && said[i - 1] !== c && o[said[i - 1]] === o[c]).length;
+      const cost = Math.max(...load) * 2 + talk * 3;
+      if (cost < best) { best = cost; owner = o; }
+    }
   }
-  parts.sort((a, b) => b.length - a.length);
-  const load = new Map(ids.map((id) => [id, 0]));
-  for (const p of parts) {
-    const id = [...load].reduce((a, b) => (b[1] < a[1] ? b : a))[0];
-    load.set(id, load.get(id) + p.length);
-    for (const i of p) by[i].push(id);
-  }
-  let k = 0;
-  for (const [id, n] of load) if (!n) by[k++ % by.length].push(id);
-  return by;
+  return clip.lines.map((l) => (owner[l.c] === undefined ? '' : ids[owner[l.c]]));
+}
+/** فريق واحد إن كفت الأدوار، وإلا فرق متساوية: كل فريق يدبلج المشهد كله بنسخته. */
+function teamsOf(clip, ids) {
+  const n = Math.ceil(ids.length / clip.cast.length);
+  return Array.from({ length: n }, (_, i) => ids.filter((_x, j) => j % n === i)).map((list) => ({ ids: list, by: deal(clip, list) }));
+}
+/** من أين إلى أين يُعرض المشهد: اللقطة الثابتة قبله وبعده تظهر فقط إذا سجّل صاحبها. */
+function spanOf(clip, has) {
+  let [from, to] = [clip.from0, clip.to0];
+  clip.lines.forEach((l, i) => { if (has(i)) { if (l.s < from) from = 0; if (l.e > clip.to0) to = Math.max(to, Math.min(clip.dur, l.e + 0.3)); } });
+  return [from, to];
 }
 
-module.exports = ({ MIN, setPhase, err, OK, fx, give, any, uid, cancel, onOf, tally }) => {
-  const linesOf = (r, id) => r.by.map((l, i) => (l.includes(id) ? i : -1)).filter((i) => i >= 0);
+module.exports = ({ MIN, setPhase, err, OK, fx, give, any, uid, cancel, onOf, tally, shuffle }) => {
+  const teamOf = (r, id) => r.teams.findIndex((x) => x.ids.includes(id));
+  const linesOf = (r, id) => { const x = r.teams[teamOf(r, id)]; return x ? x.by.map((p, i) => (p === id ? i : -1)).filter((i) => i >= 0) : []; };
+  const cast = (r) => r.teams.flatMap((x) => x.ids);
 
   function begin(room, r) {
-    Object.assign(r, { stage: 'pick', clip: '', by: [], takes: new Map(), pcm: new Map(), raw: true });
+    Object.assign(r, { stage: 'pick', clip: '', teams: [], part: 0, takes: new Map(), pcm: new Map(), raw: true });
     setPhase(room, 'vote', room.opts.vote * 1000);
   }
-  function record(room) {
+  function chosen(room) {
     const r = room.round;
     const n = tally(r);
     const max = Math.max(0, ...n.values());
@@ -52,20 +70,52 @@ module.exports = ({ MIN, setPhase, err, OK, fx, give, any, uid, cancel, onOf, ta
     r.clip = any(max ? [...n].filter(([, v]) => v === max).map(([k]) => k) : (fresh.length ? fresh : CLIPS).map((c) => c.id));
     if (!room.used.includes(`dub:${r.clip}`)) room.used.push(`dub:${r.clip}`);
     r.votes.clear();
+    if (room.opts.ask && r.ids.length !== clipOf(r.clip).core) { r.stage = 'cast'; setPhase(room, 'vote', CAST_MS); return; }
+    record(room);
+  }
+  /** ids: من يمثّل فقط، والباقي جمهور. بدونها يلعب الكل. */
+  function record(room, ids) {
+    const r = room.round;
+    const clip = clipOf(r.clip);
     r.stage = 'best';
-    r.by = castOf(clipOf(r.clip), r.ids);
-    setPhase(room, 'act', room.opts.act * 1000);
+    r.teams = ids ? [{ ids: shuffle(ids), by: [] }] : teamsOf(clip, shuffle([...r.ids]));
+    if (ids) r.teams[0].by = deal(clip, r.teams[0].ids, true);
+    const most = Math.max(...cast(r).map((id) => linesOf(r, id).length));
+    setPhase(room, 'act', Math.max(room.opts.act, Math.min(420, 30 + most * 22)) * 1000); // دور طويل يحتاج وقتًا أطول
+  }
+  /** قرار المضيف حين لا يناسب العدد المشهد. */
+  function casting(room, d) {
+    const r = room.round;
+    if (room.phase !== 'vote' || r.stage !== 'cast') return null;
+    if (d.how === 'all') { record(room); return OK; }
+    if (d.how === 'back') { r.stage = 'pick'; r.clip = ''; setPhase(room, 'vote', room.opts.vote * 1000); return OK; }
+    if (d.how !== 'few' || !Array.isArray(d.ids)) return null;
+    const ids = r.ids.filter((id) => d.ids.includes(id));
+    const { core } = clipOf(r.clip);
+    if (!ids.length || ids.length > core) return err(`اختر من واحد إلى ${core}.`);
+    record(room, ids);
+    return OK;
   }
   function show(room) {
     if (!room.round.takes.size) return cancel(room, 'ما وصل ولا تسجيل، نجرّب مقطعًا ثانيًا.');
     room.voids = 0;
-    return setPhase(room, 'read', LEAD_MS + clipOf(room.round.clip).dur * 1000 + TAIL_MS);
+    room.round.part = -1;
+    return roll(room);
+  }
+  const spanAt = (r, i) => spanOf(clipOf(r.clip), (n) => r.takes.has(`${n}:${r.teams[i].by[n]}`));
+  /** يعرض نسخة الفريق التالي، ثم التصويت. */
+  function roll(room) {
+    const r = room.round;
+    do r.part += 1; while (r.teams[r.part] && !acted(r).some((id) => r.teams[r.part].ids.includes(id)));
+    if (!r.teams[r.part]) return setPhase(room, 'vote', room.opts.vote * 1000);
+    const [from, to] = spanAt(r, r.part);
+    return setPhase(room, 'read', LEAD_MS + (to - from) * 1000 + TAIL_MS);
   }
 
   /** تسجيل جملة: يحل محل السابق. */
   function take(room, p, d) {
     const r = room.round;
-    if (room.phase !== 'act' || r.id !== d.round || !Number.isInteger(d.n) || !(r.by[d.n] || []).includes(p.id)) return null;
+    if (room.phase !== 'act' || r.id !== d.round || !Number.isInteger(d.n) || !linesOf(r, p.id).includes(d.n)) return null;
     const line = clipOf(r.clip).lines[d.n];
     const buf = d.pcm;
     if (!Buffer.isBuffer(buf) || !buf.length || buf.length % 2 || buf.length > (line.e - line.s + SPARE) * RATE * 2) return err('التسجيل لم يصل. سجّله مرة ثانية.');
@@ -79,13 +129,14 @@ module.exports = ({ MIN, setPhase, err, OK, fx, give, any, uid, cancel, onOf, ta
   /** خلّص تسجيله. وضغطة ثانية ترجعه ليعدّل ما دام غيره يسجل. */
   function done(room, p, on) {
     const r = room.round;
-    if (room.phase !== 'act' || !r.ids.includes(p.id)) return null;
+    if (room.phase !== 'act' || !cast(r).includes(p.id)) return null;
     if (on) r.ready.add(p.id); else r.ready.delete(p.id);
     settle(room);
     return OK;
   }
   function vote(room, p, d) {
     const r = room.round;
+    if (r.stage === 'cast') return null;
     if (r.stage === 'pick' ? !clipOf(d.id) : d.id === p.id || !acted(r).includes(d.id)) return null;
     r.votes.set(p.id, d.id);
     settle(room);
@@ -99,21 +150,26 @@ module.exports = ({ MIN, setPhase, err, OK, fx, give, any, uid, cancel, onOf, ta
     const on = onOf(room);
     if (room.phase === 'vote' && r.stage === 'pick') {
       if (!force && on.some((p) => !r.votes.has(p.id))) return false;
+      chosen(room);
+      return true;
+    }
+    if (room.phase === 'vote' && r.stage === 'cast') {
+      if (!force) return false;
       record(room);
       return true;
     }
     if (room.phase === 'act') {
-      if (!force && on.some((p) => !r.ready.has(p.id))) return false;
+      if (!force && on.some((p) => cast(r).includes(p.id) && !r.ready.has(p.id))) return false;
       show(room);
       return true;
     }
     if (room.phase === 'read') {
       if (!force) return false;
-      setPhase(room, 'vote', room.opts.vote * 1000);
+      roll(room);
       return true;
     }
     if (room.phase === 'vote') {
-      if (!force && on.some((p) => !r.votes.has(p.id))) return false;
+      if (!force && on.some((p) => !r.votes.has(p.id) && acted(r).some((id) => id !== p.id))) return false;
       for (const [id, n] of tally(r)) give(room, id, n);
       setPhase(room, 'result', 45_000);
       return true;
@@ -123,7 +179,7 @@ module.exports = ({ MIN, setPhase, err, OK, fx, give, any, uid, cancel, onOf, ta
   /** خرج لاعب: ما سجّله يبقى في المشهد، وما لم يسجّله يبقى بالصوت الأصلي. */
   function drop(room, id) {
     const r = room.round;
-    if (room.phase !== 'read' && r.stage === 'pick' && r.ids.length < MIN) return cancel(room, 'لم يبقَ عدد كافٍ من اللاعبين.');
+    if (room.phase !== 'read' && r.stage !== 'best' && r.ids.length < MIN) return cancel(room, 'لم يبقَ عدد كافٍ من اللاعبين.');
     for (const [k, v] of r.votes) if (v === id && r.stage === 'best') r.votes.delete(k);
     return settle(room);
   }
@@ -132,11 +188,15 @@ module.exports = ({ MIN, setPhase, err, OK, fx, give, any, uid, cancel, onOf, ta
     const r = room.round;
     Object.assign(v, { stage: r.stage, clip: r.clip });
     if (r.stage === 'pick') { v.votes = [...r.votes].map(([by, to]) => ({ by, to })); return v; }
-    v.by = r.by;
-    v.names = Object.fromEntries(r.by.flat().map((id) => [id, r.names.get(id)]));
-    if (room.phase === 'act') v.got = Object.fromEntries(r.ids.map((id) => [id, linesOf(r, id).filter((n) => r.takes.has(`${n}:${id}`)).length]));
+    if (r.stage === 'cast') return v;
+    v.names = Object.fromEntries(cast(r).map((id) => [id, r.names.get(id)]));
+    v.teams = r.teams.map((x) => ({ ids: x.ids, roles: Object.fromEntries(x.ids.map((id) => [id, [...new Set(linesOf(r, id).map((n) => clipOf(r.clip).lines[n].c))]])) }));
+    v.need = Object.fromEntries(cast(r).map((id) => [id, linesOf(r, id).length]));
+    v.part = r.part;
+    if (room.phase === 'act') v.got = Object.fromEntries(cast(r).map((id) => [id, linesOf(r, id).filter((n) => r.takes.has(`${n}:${id}`)).length]));
     else if (!r.void) {
       v.takes = [...r.takes].map(([k, id]) => ({ n: +k.split(':')[0], by: k.split(':')[1], id }));
+      v.spans = r.teams.map((_, i) => spanAt(r, i));
       v.lead = LEAD_MS;
       v.tail = TAIL_MS;
       v.acted = acted(r);
@@ -151,6 +211,6 @@ module.exports = ({ MIN, setPhase, err, OK, fx, give, any, uid, cancel, onOf, ta
   }
   /** التسجيل نفسه، ويُطلب برقمه. جولة بدأت بالصيغة القديمة تُعرض بالصوت الأصلي بدل ضجيج. */
   const pcm = (room, id) => { const b = room.round && room.round.raw && room.round.pcm && room.round.pcm.get(id); return b ? Buffer.from(b) : null; };
-  return { pcm, begin, take, done, vote, settle, drop, view, mine };
+  return { pcm, begin, casting, take, done, vote, settle, drop, view, mine };
 };
-Object.assign(module.exports, { CLIPS, castOf, RATE, LEAD_MS });
+Object.assign(module.exports, { CLIPS, deal, teamsOf, spanOf, RATE, LEAD_MS });

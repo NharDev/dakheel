@@ -1,7 +1,8 @@
 /* global Mp4, store, S, $, esc, btn, icon, face, nameTag, who, cinema, JOKES, MODE_TEXT, box, head, acts, dialogs, opened, say, toast, party, screens, voted, nextBtn, reveal, FLAG_TEXT, RULES, render, paint, Voice, Adpcm, Sfx, Prefs, CATALOG, group, skew, wsReady, session */
 /**
  * الدوبلاج: مشغّل المشهد، وغرفة التسجيل، والعرض للكل معًا.
- * الفيديو ملف بلا صوت، والصوت الأصلي ملف وحده، فنسكت الأصلي في الجملة المدبلجة فقط ونضع تسجيل اللاعب مكانها.
+ * الفيديو ملف بلا صوت، والصوت الأصلي ملف وحده: يساره الصوت كاملًا ويمينه الخلفية وحدها. في الجملة المدبلجة نبقي الخلفية فقط ونضع تسجيل اللاعب.
+ * كل ملف يبدأ بلقطة ثابتة للراوي وينتهي بلقطة للمعلّق والإعلان، ولا تُعرض إلا إذا سجّلها أحد (S.round.spans).
  */
 
 Object.assign(JOKES, { dub: ['الأوسكار بالطريق', 'والله أحسن من الأصلي', 'وظّفوه بسبيستون', 'صاحب الصوت الأصلي استقال'] });
@@ -69,15 +70,27 @@ const Studio = {
     };
     const done = takes.filter((t) => t.buf);
     if (song) {
-      const g = new GainNode(ctx, { gain: 1 });
+      // full: الأصل كاملًا، bed: خلفيته وحدها
+      const src = new AudioBufferSourceNode(ctx, { buffer: song });
+      const split = new ChannelSplitterNode(ctx, { numberOfOutputs: 2 });
+      const [full, bed] = [new GainNode(ctx, { gain: 1 }), new GainNode(ctx, { gain: 0 })];
+      src.connect(split);
+      split.connect(full, 0).connect(out);
+      split.connect(bed, song.numberOfChannels > 1 ? 1 : 0).connect(out);
       const { lines } = clip;
-      for (const n of [...new Set(done.map((t) => t.n))].sort((a, b) => a - b)) {
+      for (const n of [...new Set(done.map((t) => t.n))].sort((x, y) => x - y)) {
         const l = lines[n];
         if (l.e <= p) continue;
-        g.gain.setTargetAtTime(0, at(l.s - 0.05), 0.015);
-        if (!done.some((t) => t.n === n + 1 && lines[n + 1].s - l.e < 0.15)) g.gain.setTargetAtTime(1, at(l.e), 0.03);
+        // الراوي والأفكار فوق الأصل بعد خفضه، وغيرهم مكان الأصل
+        const [low, under] = l.x === 'say' ? [0.35, 0] : [0, 1];
+        full.gain.setTargetAtTime(low, at(l.s - 0.05), 0.015);
+        bed.gain.setTargetAtTime(under, at(l.s - 0.05), 0.015);
+        if (done.some((t) => t.n === n + 1) && lines[n + 1].s - l.e < 0.15) continue;
+        full.gain.setTargetAtTime(1, at(l.e), 0.03);
+        bed.gain.setTargetAtTime(0, at(l.e), 0.03);
       }
-      add(song, g, 0, Math.max(0.05, to - Math.max(0, p)));
+      src.start(at(0), Math.max(0, p), Math.max(0.05, to - Math.max(0, p)));
+      nodes.push(src);
     }
     for (const t of done) add(t.buf, new GainNode(ctx, { gain: 1 }), clip.lines[t.n].s);
     return nodes;
@@ -138,14 +151,14 @@ const Recorder = {
 };
 
 /** المشهد بأصواتكم ملف فيديو واحد: الصورة الأصلية كما هي، ومعها الصوت المدموج. */
-async function dubFile(clip, list) {
+async function dubFile(clip, list, [from, to] = [clip.from0, clip.to0]) {
   const [song, file, ...bufs] = await Promise.all([Studio.song(clip), Studio.bytes(clipFile(clip, 'mp4')), ...list.map((t) => Studio.take(t.id))]);
   const rate = 48000;
-  const off = new OfflineAudioContext(2, Math.round(clip.dur * rate), rate);
-  Studio.wire(off, off.destination, { clip, song, takes: list.map((t, i) => ({ n: t.n, buf: bufs[i] })), now: 0, p: 0, to: clip.dur });
+  const off = new OfflineAudioContext(2, Math.round((to - from) * rate), rate);
+  Studio.wire(off, off.destination, { clip, song, takes: list.map((t, i) => ({ n: t.n, buf: bufs[i] })), now: 0, p: from, to });
   const mix = await off.startRendering();
   const conf = { codec: 'mp4a.40.2', sampleRate: rate, numberOfChannels: 2, bitrate: 160000 };
-  const base = { rate, ch: 2, frames: mix.length };
+  const base = { rate, ch: 2, frames: mix.length, from, len: to - from };
   if (window.AudioEncoder && (await AudioEncoder.isConfigSupported(conf).catch(() => ({}))).supported) {
     const chunks = [];
     let asc;
@@ -199,7 +212,7 @@ class Screen {
    * from و to بثواني المقطع. takes: [{ n, buf }]. sound: هل نسمع الأصلي. clock: ساعة خارجية تعطي الثانية الحالية.
    * subs: كيف تُكتب الجملة الحالية.
    */
-  async play({ from = 0, to = this.clip.dur, takes = [], sound = true, clock, subs, onend }) {
+  async play({ from = this.clip.from0, to = this.clip.to0, takes = [], sound = true, clock, subs, onend }) {
     this.stop();
     const run = { from, to, takes, sound, subs, onend, clock };
     this.run = run;
@@ -234,7 +247,7 @@ class Screen {
     const p = run.clock();
     const v = this.video;
     if (p >= run.to) { this.stop(); run.onend?.(); return; }
-    if (p >= 0) {
+    if (p >= run.from) {
       if (v.paused) { v.currentTime = p; v.play().catch(() => {}); } else if (!v.seeking && Math.abs(v.currentTime - p) > 0.3) v.currentTime = p;
     }
     if (run.ready && !run.heard && Studio.live()) { run.heard = true; this.sound(run, p); }
@@ -242,12 +255,16 @@ class Screen {
   }
 }
 
-const lineText = (l) => `<p>${esc(l.ar)}</p><small dir="ltr">${esc(l.en)}</small>`;
-const plainSubs = (c) => (i) => (i < 0 ? '' : `<div><b>${esc(c.cast[c.lines[i].c])}</b>${lineText(c.lines[i])}</div>`);
+const lineText = (l) => `<p${l.x === 'fx' ? ' class="fxline"' : ''}>${esc(l.ar)}</p>${l.en ? `<small dir="ltr">${esc(l.en)}</small>` : ''}`;
+/** الأدوار الإضافية لا تظهر إلا إذا كانت في have. */
+const plainSubs = (c, have = () => false) => (i) => (i < 0 || (c.lines[i].x && !have(i)) ? '' : `<div><b>${esc(c.cast[c.lines[i].c])}</b>${lineText(c.lines[i])}</div>`);
+/** تسجيلات فريق واحد. */
+const takesOf = (r, part) => r.takes.filter((t) => r.teams[part].ids.includes(t.by));
 /** في العرض: صورة من يمثّل الجملة واسمه فوق ترجمتها. */
-const castSubs = (c, r) => (i) => {
+const castSubs = (c, r, part) => (i) => {
   if (i < 0) return '';
-  const by = r.takes.filter((t) => t.n === i).map((t) => who(t.by, r.names[t.by]));
+  const by = takesOf(r, part).filter((t) => t.n === i).map((t) => who(t.by, r.names[t.by]));
+  if (c.lines[i].x && !by.length) return '';
   return `<div>${by.length ? `<span class="act1">${by.map((p) => `<span class="face">${face(p)}</span><b>${esc(p.name)}</b>`).join('')}</span>` : `<b>${esc(c.cast[c.lines[i].c])}</b>`}${lineText(c.lines[i])}</div>`;
 };
 
@@ -283,7 +300,7 @@ const Dub = (() => {
     const l = c.lines[myLine()];
     set('listen');
     const mine = job;
-    await screen.play({ from: Math.max(0, l.s - 0.15), to: Math.min(c.dur, l.e + 0.15), onend: () => { if (mine === job) { screen.still(l.s); set(''); } } });
+    await screen.play({ from: Math.max(0, l.s - 0.15), to: Math.min(c.dur, l.e + (l.x ? 0.4 : 0.15)), onend: () => { if (mine === job) { screen.still(l.s); set(''); } } });
   }
   async function hearMine() {
     halt();
@@ -301,8 +318,10 @@ const Dub = (() => {
     set('all');
     const mine = job;
     const takes = S.me.lines.filter(has).map((n) => (own.has(n) ? { n, buf: own.get(n) } : { n, id: S.me.takes[n] }));
-    await screen.play({ takes, subs: plainSubs(c), onend: () => { if (mine === job) { paint(screen.subs, ''); go(at, false); } } });
+    const [from, to] = spanOf(c, takes.map((t) => c.lines[t.n]));
+    await screen.play({ from, to, takes, subs: plainSubs(c, (i) => takes.some((t) => t.n === i)), onend: () => { if (mine === job) { paint(screen.subs, ''); go(at, false); } } });
   }
+  const spanOf = (c, lines) => [lines.some((l) => l.s < c.from0) ? 0 : c.from0, Math.min(c.dur, Math.max(c.to0, ...lines.map((l) => (l.e > c.to0 ? l.e + 0.3 : 0))))];
   async function record() {
     halt();
     const c = screen.clip;
@@ -358,7 +377,7 @@ const Dub = (() => {
   function go(i, play = true) {
     halt();
     at = Math.max(0, Math.min(S.me.lines.length - 1, i));
-    if (screen.clip) screen.still(screen.clip.lines[myLine()].s);
+    if (screen.clip && screen.clip.lines[myLine()]) screen.still(screen.clip.lines[myLine()].s);
     draw();
     if (play) listen();
   }
@@ -381,26 +400,29 @@ const Dub = (() => {
     const done = l1.filter(has).length;
     const busy = ['count', 'rec'].includes(state);
     const roles = [...new Set(l1.map((x) => c.lines[x].c))];
-    paint(part('dtop'), `<div class="role1"><small>${roles.length > 1 ? 'شخصياتك' : 'شخصيتك'}</small><b>${roles.map((x) => `<span class="${x === l.c ? 'now1' : ''}">${esc(c.cast[x])}</span>`).join('')}</b></div>
+    paint(part('dtop'), `<div class="role1"><small>${roles.some((x) => x >= c.core) ? 'دورك' : roles.length > 1 ? 'شخصياتك' : 'شخصيتك'}</small><b>${roles.map((x) => `<span class="${x === l.c ? 'now1' : ''}">${esc(c.cast[x])}</span>`).join('')}</b></div>
       <div class="dots">${l1.map((x, i) => `<button type="button" data-act="dubgo" data-i="${i}" data-k="dg${i}" class="${has(x) ? 'has' : ''}" aria-current="${i === at}" aria-label="الجملة ${i + 1}${has(x) ? '، مسجلة' : ''}"${busy ? ' disabled' : ''}>${has(x) ? icon('check') : i + 1}</button>`).join('')}</div>`);
-    paint(part('dline'), `<div class="fill"></div><p>${esc(l.ar)}</p><small dir="ltr">${esc(l.en)}</small><em>${secs(l.e - l.s)}</em>`);
+    paint(part('dline'), `<div class="fill"></div>${lineText(l)}${l.x ? `<small>${l.x === 'fx' ? 'اعمل هذا الصوت بتمّك أو بأي شيء حولك' : 'هذا دور جديد كتبناه للمشهد. اقرأه بأسلوبك.'}</small>` : ''}<em>${secs(l.e - l.s)}</em>`);
     const last = at === l1.length - 1;
     const missing = l1.findIndex((x) => !has(x));
     const next = done === l1.length ? btn('dubfin', 'check', 'خلّصت', 'solid', 'data-on="1"') : has(n) || !last ? btn('dubgo', 'next', 'الجملة التالية', has(n) ? 'solid' : 'ghost', `data-i="${has(n) && last ? missing : (at + 1) % l1.length}"`) : '';
     paint(part('dbtns'), busy ? btn('dubstop', 'x', 'ألغِ', 'ghost')
-      : `${btn('dublisten', 'sound', state === 'listen' ? 'تسمع الأصلي...' : 'اسمع الأصلي', 'ghost')}${btn('dubrec', 'mic', has(n) ? 'أعد التسجيل' : 'سجّل صوتك', has(n) ? 'ghost' : 'recbtn')}${has(n) ? btn('dubmine', 'next', state === 'mine' ? 'تسمع صوتك...' : 'اسمع صوتك', 'ghost') : ''}${next}
+      : `${btn('dublisten', 'sound', state === 'listen' ? (l.x ? 'تشوف اللقطة...' : 'تسمع الأصلي...') : l.x ? 'شوف اللقطة' : 'اسمع الأصلي', 'ghost')}${btn('dubrec', 'mic', has(n) ? 'أعد التسجيل' : 'سجّل صوتك', has(n) ? 'ghost' : 'recbtn')}${has(n) ? btn('dubmine', 'next', state === 'mine' ? 'تسمع صوتك...' : 'اسمع صوتك', 'ghost') : ''}${next}
         <div class="low1">${btn('duball', null, state === 'all' ? 'أوقف المشهد' : 'شوف المشهد كاملًا', 'link')}${btn('dubclean', null, Recorder.clean() ? 'تنقية الضجيج: شغالة' : 'تنقية الضجيج: مطفأة', 'link')}${done && done < l1.length ? btn('dubfin', null, 'يكفي، والباقي بالصوت الأصلي', 'link', 'data-on="1"') : ''}</div>`);
     if (r.stage) el().dataset.state = state;
   }
 
   // -------------------------------------------------------------- العرض
 
+  let cut = 0; // أي نسخة نعرض، حين يكون في المشهد فريقان
   function together() {
     const r = S.round;
+    cut = r.part;
+    const [from, to] = r.spans[cut];
     const c = clipBy(r.clip);
     const ends = S.endsAt;
-    const clock = () => c.dur + r.tail / 1000 - (ends - Date.now() - skew) / 1000;
-    screen.play({ takes: r.takes.map((t) => ({ ...t })), clock, subs: castSubs(c, r), onend: () => paint(screen.subs, '') });
+    const clock = () => to + r.tail / 1000 - (ends - Date.now() - skew) / 1000;
+    screen.play({ from, to, takes: takesOf(r, cut).map((t) => ({ ...t })), clock, subs: castSubs(c, r, cut), onend: () => paint(screen.subs, '') });
     screen.run.lead = true;
   }
   function again() {
@@ -408,16 +430,20 @@ const Dub = (() => {
     halt();
     set('all');
     const mine = job;
-    screen.play({ takes: S.round.takes.map((t) => ({ ...t })), subs: castSubs(c, S.round), onend: () => { if (mine === job) { paint(screen.subs, ''); set(''); replay(); } } });
+    const [from, to] = S.round.spans[cut];
+    screen.play({ from, to, takes: takesOf(S.round, cut).map((t) => ({ ...t })), subs: castSubs(c, S.round, cut), onend: () => { if (mine === job) { paint(screen.subs, ''); set(''); replay(); } } });
     replay();
   }
-  function replay() { paint(part('dbtns'), S.phase === 'read' ? '' : btn('dubagain', 'next', state === 'all' ? 'من البداية' : 'شوف المشهد مرة ثانية', 'ghost') + btn('dubsave', 'down', saving ? 'نجهّز الفيديو...' : 'نزّل الفيديو', 'solid', saving ? 'disabled' : '')); }
+  function replay() { paint(part('dbtns'), S.phase === 'read' ? '' : parts() + btn('dubagain', 'next', state === 'all' ? 'من البداية' : 'شوف المشهد مرة ثانية', 'ghost') + btn('dubsave', 'down', saving ? 'نجهّز الفيديو...' : 'نزّل الفيديو', 'solid', saving ? 'disabled' : '')); }
+  /** زر لكل نسخة، حين يكون في المشهد أكثر من فريق. */
+  const parts = () => { const l = S.round.teams.map((_, i) => i).filter((i) => takesOf(S.round, i).length); return l.length < 2 ? '' : `<div class="parts">${l.map((i) => `<button type="button" data-act="dubpart" data-i="${i}" data-k="dp${i}" aria-pressed="${i === cut}">نسخة الفريق ${i + 1}</button>`).join('')}</div>`; };
+  acts.dubpart = (d) => { cut = +d.i; again(); };
   let saving = false;
   acts.dubsave = async () => {
     if (saving) return;
     saving = true; replay();
     try {
-      const f = await dubFile(clipBy(S.round.clip), S.round.takes);
+      const f = await dubFile(clipBy(S.round.clip), takesOf(S.round, cut), S.round.spans[cut]);
       const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(f), download: f.name });
       document.body.append(a); a.click(); a.remove();
       setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
@@ -429,8 +455,8 @@ const Dub = (() => {
 
   setInterval(() => {
     if (!S || !screen || S.mode !== 'dub' || S.phase !== 'read' || !screen.run) return;
-    const p = screen.run.clock ? screen.run.clock() : 0;
-    paint(screen.veil, S.pause ? '' : p < 0 ? `<b class="count">${Math.ceil(-p)}</b><span>يبدأ العرض</span>` : Studio.live() ? '' : '<span class="tapme">اضغط هنا ليشتغل الصوت</span>');
+    const p = screen.run.clock ? screen.run.clock() - screen.run.from : 0;
+    paint(screen.veil, S.pause ? '' : p < 0 ? `<b class="count">${Math.ceil(-p)}</b><span>${S.round.teams.length > 1 ? `نسخة الفريق ${S.round.part + 1}` : 'يبدأ العرض'}</span>` : Studio.live() ? '' : '<span class="tapme">اضغط هنا ليشتغل الصوت</span>');
   }, 150);
 
   acts.dublisten = listen;
@@ -450,7 +476,7 @@ const Dub = (() => {
     /** عاد الاتصال: نعيد إرسال ما لم يصل. */
     resend() { for (const x of unsent.values()) x.sent = 0; },
     sync() {
-      const on = !!S && S.mode === 'dub' && !!S.round && !S.round.void && !!S.round.clip && ['act', 'read', 'vote', 'result', 'end'].includes(S.phase) && (S.phase !== 'end' || !!(S.round.takes || []).length);
+      const on = !!S && S.mode === 'dub' && !!S.round && !S.round.void && !!S.round.clip && !!S.round.teams && ['act', 'read', 'vote', 'result', 'end'].includes(S.phase) && (S.phase !== 'end' || !!(S.round.takes || []).length);
       el().hidden = !on;
       if (!on) {
         if (key) { halt(); own.clear(); unsent.clear(); Studio.takes.clear(); shut(); key = ''; }
@@ -479,7 +505,7 @@ const Dub = (() => {
           shut();
           paint(part('dtop'), ''); paint(part('dline'), ''); replay();
           if (S.phase === 'read' && !S.pause) together();
-          if (S.phase !== 'read') screen.still(0);
+          if (S.phase !== 'read') { if (!takesOf(S.round, cut = Math.min(cut, S.round.teams.length - 1)).length) cut = Math.max(0, S.round.teams.findIndex((_, i) => takesOf(S.round, i).length)); screen.still(c.from0); replay(); }
         }
       }
       if (S.phase === 'act') { flush(); draw(); }
@@ -492,19 +518,46 @@ const Dub = (() => {
 function clipCards() {
   const votes = group(S.round.votes);
   const top = Math.max(1, ...Object.values(votes).map((v) => v.length));
+  const n = playing().length;
   return `<section class="clips">${CATALOG.CLIPS.map((c) => {
     const v = votes[c.id] || [];
     const mine = S.me.vote === c.id;
     return `<article class="clip${mine ? ' picked' : ''}${v.length === top ? ' lead' : ''}"><button type="button" class="pickclip" data-act="vote" data-id="${c.id}" data-k="c${c.id}" aria-pressed="${mine}"${S.me.in ? '' : ' disabled'}>
-      <img src="${clipFile(c, 'webp')}" alt="" loading="lazy"><span class="len">${secs(c.dur)}</span><span class="fans">${v.map((id) => `<span class="face">${face(who(id, ''))}</span>`).join('')}</span>
-      <b>${esc(c.name)}</b><small>${c.cast.map(esc).join('، ')}</small></button>${btn('dlg', 'next', 'شوفه', 'link', `data-kind="clip" data-id="${c.id}" data-k="v${c.id}"`)}</article>`;
+      <img src="${clipFile(c, 'webp')}" alt="" loading="lazy"><span class="len">${secs(Math.round(c.to0 - c.from0))}</span><span class="fans">${v.map((id) => `<span class="face">${face(who(id, ''))}</span>`).join('')}</span>
+      <b>${esc(c.name)}</b><small class="${c.core === n ? 'fit' : ''}">${c.core === n ? 'على قدّكم: ' : ''}${count(c.core)}</small></button>${btn('dlg', 'next', 'شوفه', 'link', `data-kind="clip" data-id="${c.id}" data-k="v${c.id}"`)}</article>`;
   }).join('')}</section>`;
+}
+const count = (n) => (n === 1 ? 'شخصية واحدة' : n === 2 ? 'شخصيتان' : `${n} شخصيات`);
+
+/** من يمثّل حين يكتفي المضيف بعدد المشهد. نبدأ باختيار عشوائي ويبدّل المضيف كما يريد. */
+const crew = { round: '', ids: [] };
+acts.crew = (d) => { const i = crew.ids.indexOf(d.id); if (i >= 0) crew.ids.splice(i, 1); else { crew.ids.push(d.id); if (crew.ids.length > clipBy(S.round.clip).core) crew.ids.shift(); } render(); };
+acts.dubcast = (d) => say('cast', { how: d.how, ids: d.how === 'few' ? (playing().length <= clipBy(S.round.clip).core ? playing().map((p) => p.id) : crew.ids) : [] });
+function castScreen() {
+  const c = clipBy(S.round.clip);
+  const all = playing();
+  const n = all.length;
+  const many = n > c.core;
+  const key = `${S.round.id}${c.id}`;
+  if (crew.round !== key) { crew.round = key; crew.ids = all.map((p) => [Math.random(), p.id]).sort((a, b) => a[0] - b[0]).slice(0, c.core).map((x) => x[1]); }
+  crew.ids = crew.ids.filter((id) => all.some((p) => p.id === id));
+  const teams = Math.ceil(n / c.cast.length);
+  const extra = c.cast.slice(c.core, n);
+  const adapt = teams > 1 ? `نقسمكم ${teams === 2 ? 'فريقين' : `${teams} فرق`}، وكل فريق يدبلج المشهد كله. نعرض النسخ وراء بعض وتصوّتون.`
+    : many ? `نضيف للمشهد: ${extra.map(esc).join('، ')}. كل دور لشخص واحد.` : 'كل واحد يأخذ أكثر من شخصية، ونوزعها حتى لا يرد أحد على نفسه.';
+  const few = many ? `${count(c.core)} فقط، والباقي جمهور يتفرج ويصوّت.` : 'كل واحد شخصية واحدة، والشخصيات الباقية بصوتها الأصلي.';
+  const host = S.me.host;
+  const card = (how, title, text, more, label) => `<div class="opt1"><h3>${title}</h3><p>${text}</p>${more}${host ? btn('dubcast', null, label, how === 'all' ? 'solid' : 'ghost', `data-how="${how}"${how === 'few' && many && !crew.ids.length ? ' disabled' : ''}`) : ''}</div>`;
+  const chips = many && host ? `<div class="crew">${all.map((p) => `<button type="button" data-act="crew" data-id="${p.id}" data-k="w${p.id}" aria-pressed="${crew.ids.includes(p.id)}"><span class="face">${face(p)}</span>${esc(p.name)}</button>`).join('')}</div>` : '';
+  return box(many ? 'أنتم أكثر من شخصيات المشهد' : 'المشهد يحتاج ناسًا أكثر', `«${esc(c.name)}» فيه ${count(c.core)}، وأنتم ${n}. ${host ? 'كيف تلعبونه؟' : 'المضيف يختار كيف تلعبونه.'}`)
+    + `<section class="opts2">${card('all', 'تأقلم: الكل يلعب', adapt, '', 'فعّل التأقلم')}${card('few', many ? 'عدد المشهد فقط' : 'شخصية لكل واحد', few, chips, many ? 'ابدأ بهؤلاء' : 'ابدأ هكذا')}</section>${host ? `<div class="center1">${btn('dubcast', null, 'اختاروا مشهدًا ثانيًا', 'link', 'data-how="back"')}</div>` : ''}`;
 }
 const credit = (c) => `<p class="credit"><bdi>${esc(c.from)}</bdi>، ${esc(c.by)}</p>`;
 
 party.dub = {
   vote() {
     const r = S.round;
+    if (r.stage === 'cast') return castScreen();
     if (r.stage === 'pick') return box('أي مشهد ندبلج؟', `الأكثر أصواتًا يفوز. ${voted()}`) + clipCards();
     return box('مين أحسن دوبلاج؟', `${S.me.in ? 'لا تقدر تختار نفسك. ' : ''}${voted()}`) + stars(false);
   },
@@ -512,10 +565,10 @@ party.dub = {
     const r = S.round;
     const c = clipBy(r.clip);
     const all = Object.entries(r.got);
-    const wait = !S.me.in || !S.me.lines || !S.me.lines.length ? ['يسجلون الآن', 'دخلت أثناء الجولة. تتفرج على العرض، وتلعب من القادمة.'] : S.me.fin ? ['وصل صوتك', `خلّص ${all.filter(([id]) => (S.players.find((p) => p.id === id) || {}).done).length} من ${all.length}. العرض يبدأ حين يخلّص الكل.`] : null;
-    return `<section class="q dubq">${head()}${wait ? `<h2>${wait[0]}</h2><p class="sub">${wait[1]}</p>` : `<h2>${esc(c.name)}</h2><p class="sub">اسمع الجملة ثم قلّدها بصوتك. لا أحد يسمعك حتى العرض.</p>`}</section>`;
+    const wait = !S.me.in ? ['يسجلون الآن', 'دخلت أثناء الجولة. تتفرج على العرض، وتلعب من القادمة.'] : !(S.me.lines || []).length ? ['أنت من الجمهور', `يسجلون الآن: ${all.map(([id]) => esc(r.names[id])).join('، ')}. بعدها تتفرج وتصوّت.`] : S.me.fin ? ['وصل صوتك', `خلّص ${all.filter(([id]) => (S.players.find((p) => p.id === id) || {}).done).length} من ${all.length}. العرض يبدأ حين يخلّص الكل.`] : null;
+    return `<section class="q dubq">${head()}${wait ? `<h2>${wait[0]}</h2><p class="sub">${wait[1]}</p>` : `<h2>${esc(c.name)}</h2><p class="sub">${r.teams.length > 1 ? `أنت في الفريق ${r.teams.findIndex((x) => x.ids.includes(S.me.id)) + 1}. ` : ''}اسمع الجملة ثم قلّدها بصوتك. لا أحد يسمعك حتى العرض.</p>`}</section>`;
   },
-  read: () => `<section class="q dubq">${head()}<h2>بأصواتكم: ${esc(clipBy(S.round.clip).name)}</h2></section>`,
+  read: () => `<section class="q dubq">${head()}<h2>بأصواتكم: ${esc(clipBy(S.round.clip).name)}${S.round.teams.length > 1 ? `، الفريق ${S.round.part + 1}` : ''}</h2></section>`,
   result() {
     const r = S.round;
     if (r.void) return box(esc(r.void), '', nextBtn());
@@ -559,8 +612,8 @@ Object.assign(cinema, {
     return top && wins.length === 1 ? reveal('نجم الدوبلاج', who(wins[0], r.names[wins[0]]), esc(r.names[wins[0]]), '', 'dub') : null;
   }
 });
-Object.assign(FLAG_TEXT, { dub: { quiet: 'اكتم المايكات وقت عرض المشهد' } });
+Object.assign(FLAG_TEXT, { dub: { ask: 'اسألني إذا عددنا لا يناسب المشهد', quiet: 'اكتم المايكات وقت عرض المشهد' } });
 Object.assign(RULES, {
-  dub: ['الدوبلاج', ['تصوّتون على مشهد من الكرتون والأفلام القديمة، ثم يوزع الموقع الشخصيات عليكم.', 'اسمع كل جملة من شخصيتك وسجّلها بصوتك، وأعدها كما تريد، ثم انتقل للتي بعدها.', 'حين يخلّص الكل يُعرض المشهد بأصواتكم أمام الجميع، ثم تصوّتون لأحسن دوبلاج. كل صوت نقطة.', 'جملة لم تسجّلها تبقى بالصوت الأصلي.'], 'صمت تام وقت التسجيل: لا كلام ولا محادثة. وكلام مفتوح وقت الاختيار والعرض.']
+  dub: ['الدوبلاج', ['تصوّتون على مشهد مشهور، ثم يوزع الموقع الشخصيات عليكم. كل شخصية لها صوت واحد.', 'عددكم لا يناسب المشهد؟ يختار المضيف: التأقلم (راوٍ ومؤثرات وأدوار إضافية، أو فريقان)، أو يلعب عدد المشهد والباقي جمهور.', 'اسمع كل جملة من شخصيتك وسجّلها بصوتك، وأعدها كما تريد، ثم انتقل للتي بعدها.', 'حين يخلّص الكل يُعرض المشهد بأصواتكم أمام الجميع، ثم تصوّتون لأحسن دوبلاج. كل صوت نقطة.', 'جملة لم تسجّلها تبقى بالصوت الأصلي.'], 'صمت تام وقت التسجيل: لا كلام ولا محادثة. وكلام مفتوح وقت الاختيار والعرض.']
 });
 MODE_TEXT.dub = 'سجّلوا أصواتكم على مشهد';

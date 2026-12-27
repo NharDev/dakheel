@@ -38,7 +38,7 @@ const OPTS = {
   dub: { rounds: [1, 2, 3], act: [90, 120, 180, 240, 300], vote: [20, 30, 45] },
   mafia: { mafia: [0, 1, 2, 3, 4], night: [20, 30, 45], turn: [0, 15, 25, 40], talk: [60, 120, 180, 300], vote: [20, 30, 60], last: [0, 10, 20] }
 };
-const FLAGS = { dub: ['quiet'], odd: ['show', 'quiet'], quip: ['quiet'], who: ['secret', 'quiet'], taboo: ['quiet'], spy: ['quiet'], draw: ['quiet'], fib: ['quiet'], stop: ['quiet'], rather: ['secret'], story: ['last', 'quiet'], phone: ['quiet'], whose: ['quiet'], cards: ['quiet'], bomb: [], mafia: [...makeMafia.EXTRA, 'exact', 'reveal', 'quiet'] };
+const FLAGS = { dub: ['ask', 'quiet'], odd: ['show', 'quiet'], quip: ['quiet'], who: ['secret', 'quiet'], taboo: ['quiet'], spy: ['quiet'], draw: ['quiet'], fib: ['quiet'], stop: ['quiet'], rather: ['secret'], story: ['last', 'quiet'], phone: ['quiet'], whose: ['quiet'], cards: ['quiet'], bomb: [], mafia: [...makeMafia.EXTRA, 'exact', 'reveal', 'quiet'] };
 const defaults = () => ({
   odd: { rounds: 5, write: 60, turn: 15, talk: 120, vote: 30, show: true, quiet: true, cats: Object.keys(CATS) },
   quip: { rounds: 5, write: 60, vote: 30, quiet: true },
@@ -54,7 +54,7 @@ const defaults = () => ({
   whose: { rounds: 2, write: 45, vote: 25, quiet: true },
   cards: { rounds: 5, write: 30, vote: 30, quiet: false },
   bomb: { rounds: 5, act: 45 },
-  dub: { rounds: 1, act: 180, vote: 30, quiet: false },
+  dub: { rounds: 1, act: 180, vote: 30, ask: true, quiet: false },
   mafia: { mafia: 0, night: 30, turn: 0, talk: 120, vote: 30, last: 10, ...Object.fromEntries(makeMafia.EXTRA.map((k) => [k, ['sheikh', 'doctor', 'sniper'].includes(k)])), exact: false, reveal: true, quiet: true }
 });
 
@@ -579,6 +579,8 @@ const hostActs = {
     if (room.phase !== 'lobby') return err('الإعدادات تتغير قبل البداية فقط.');
     return tune(room.mode, room.opts, d) || OK;
   },
+  /** الدوبلاج: كيف نوزع الأدوار حين لا يناسب العدد المشهد. */
+  cast(room, p, d) { return room.mode === 'dub' && room.round ? party.dub.casting(room, d) : null; },
   lock(room, p, d) { room.locked = d.on === true; log(room, room.locked ? 'أقفل المضيف الروم' : 'فتح المضيف الروم'); return OK; },
   guard(room, p, d) {
     for (const k of ['device', 'everyone', 'kick', 'board']) if (typeof d[k] === 'boolean') room.guard[k] = d[k];
