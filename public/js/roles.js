@@ -162,7 +162,7 @@ function mafiaSeats() {
   const good = on.filter((k) => !isEvil(k));
   return { n, evil, bad, good, plain: evil - count(bad), left: n - evil - count(good) };
 }
-function mafiaSetup() {
+function mafiaSetup(full) {
   const o = S.opts;
   const m = mafiaSeats();
   const chip = (k, c) => `<button type="button" class="r-${k}" data-act="dlg" data-kind="guide" data-r="${k}" data-k="ch${k}">${icon(k)}${c > 1 ? `${c} ` : ''}${ROLES[k]}</button>`;
@@ -178,8 +178,8 @@ function mafiaSetup() {
     return `<div class="rpick r-${k}${must ? ' must' : ''}"><label>${must ? '' : `<input type="checkbox" data-opt="${k}" data-k="o${k}"${o[k] ? ' checked' : ''}>`}${icon(k)}<span><b>${ROLES[k]}</b><small>${k === 'mafia' ? 'دائمًا في اللعبة' : k === 'citizen' ? 'يملأ المقاعد الباقية' : ROLE_INFO[k].goal}</small></span></label><button type="button" data-act="dlg" data-kind="guide" data-r="${k}" data-k="g${k}" aria-label="شرح ${ROLES[k]}">؟</button></div>`;
   };
   return `<div class="setup"><div class="presets"><span>توليفة جاهزة</span>${Object.entries(PRESETS).map(([k, [l, list]]) => `<button type="button" data-act="preset" data-p="${k}" data-k="ps${k}" aria-pressed="${optional().every((r) => o[r] === list.includes(r))}">${l}</button>`).join('')}</div>
-    ${GROUPS.map(([t, list]) => `<fieldset class="rgroup"><legend>${TEAM_NAME[t]}</legend><div>${list.map(card).join('')}</div></fieldset>`).join('')}
-    <div class="lineup1"><p>${m.n} لاعبين يعني:</p>${deal}</div>${warn}<div class="mid">${guide}</div>
+    <div class="lineup1"><p>${m.n} لاعبين يعني:</p>${deal}</div>${warn}${full ? `${GROUPS.map(([t, list]) => `<fieldset class="rgroup"><legend>${TEAM_NAME[t]}</legend><div>${list.map(card).join('')}</div></fieldset>`).join('')}
+    <div class="mid">${guide}</div>
     <div class="pair2">${sel('mafia')}${sel('talk')}${sel('night')}${sel('vote')}${sel('turn')}${sel('last')}</div>
-    ${flag('exact', 'الشيخ يعرف الشخصية بالضبط، لا «مافيا أو لا» فقط')}${flag('reveal', 'اكشف دور من يموت أو يخرج')}${flag('quiet', 'اكتم المايكات وقت التصويت')}</div>`;
+    ${flag('exact', 'الشيخ يعرف الشخصية بالضبط، لا «مافيا أو لا» فقط')}${flag('reveal', 'اكشف دور من يموت أو يخرج')}${flag('quiet', 'اكتم المايكات وقت التصويت')}` : ''}</div>`;
 }

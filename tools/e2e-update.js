@@ -39,7 +39,7 @@ open(out, async ({ page, ok, wait, errors }) => {
   const P = [await page('سلمى', 1440, 900), await page('كريم', 1440, 900), await page('هبة', 390, 844), await page('رنا', 1440, 900)];
   const [a, b, c, d] = P;
   await a.go(base);
-  await a.ev("document.querySelector('[data-m=quip]').click();document.querySelector('[name=name]').value='سلمى';document.querySelector('form').requestSubmit()");
+  await a.ev("homeMode='quip';document.querySelector('[name=name]').value='سلمى';document.querySelector('form').requestSubmit()");
   await a.until('S');
   const code = await a.ev('return S.code');
   await Promise.all(P.slice(1).map(async (p) => { await p.go(`${base}/s/${code}`); await p.ev(`document.querySelector('[name=name]').value='${p.name}';document.querySelector('form').requestSubmit()`); await p.until('S'); }));
@@ -48,7 +48,7 @@ open(out, async ({ page, ok, wait, errors }) => {
   await all(`Prefs.set('sound','noise','off');Prefs.set('sound','echo',false);Prefs.set('sound','agc',false);${hook}`);
   for (const p of [a, b, c]) await p.ev('await toggleMic()'); // رنا مايكها مغلق ويجب أن يبقى مغلقًا
   await a.ev("document.querySelector('#bar [data-act=start]').click()");
-  ok('بدأت اللعبة على النسخة القديمة', await d.until("S.phase==='write'"));
+  ok('بدأت اللعبة على النسخة القديمة', (await Promise.all(P.map((p) => p.until("S.phase==='write'")))).every(Boolean));
   await b.ev("say('answer',{round:S.round.id,text:'جواب كريم'})");
   await a.ev("document.querySelector('#ans').value='مسودة لم تُرسل'"); await a.ev("document.querySelector('#chattext').value='نص بالمحادثة'");
   await c.ev("acts.tab({tab:'people'})");
@@ -62,7 +62,7 @@ open(out, async ({ page, ok, wait, errors }) => {
   const t0 = Date.now();
   target = 7892; for (const x of idle) x.destroy(); // Render يحوّل الرابط
   for (let i = 0; i < 200; i++) { const v = await a.ev("return document.body.classList.contains('updating')||CATALOG.BUILD!=='"+was.build+"'").catch(() => false); if (v) break; await sleep(60); }
-  await a.shot('u1-updating');
+  await a.shot('u1-updating').catch(() => {}); // الصفحة قد تكون تعيد فتح نفسها الآن
   const t1 = Date.now();
   ok('كل الصفحات تحدّثت وحدها', (await Promise.all(P.map(async (p) => { for (let i = 0; i < 100; i++) { const v = await p.ev(`return typeof CATALOG!=='undefined'&&CATALOG.BUILD!=='${was.build}'&&typeof S!=='undefined'&&!!S`).catch(() => false); if (v) return true; await wait(150); } return false; }))).every(Boolean), `${((Date.now() - t1) / 1000).toFixed(1)}ث`);
   ok('الوقت رجع يمشي بعد عودة الكل', await a.until('!S.pause', 9000), `${((Date.now() - t1) / 1000).toFixed(1)}ث`);

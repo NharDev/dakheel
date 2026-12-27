@@ -18,7 +18,7 @@ open(out, async ({ page, ok, wait, errors }) => {
   const [a, b, c] = P;
   await a.go(live ? base : `${base}/#admin=${KEY}`);
   await a.ev("if($('#dlg').open)close()"); await a.shot('m0-home');
-  await a.ev("document.querySelector('.m-story').click();document.querySelector('[name=name]').value='سلمى';document.querySelector('form').requestSubmit()");
+  await a.ev("homeMode='story';document.querySelector('[name=name]').value='سلمى';document.querySelector('form').requestSubmit()");
   ok('فتح الروم', await a.until('S'));
   const code = await a.ev('return S.code');
   await Promise.all(P.slice(1).map(async (p) => { await p.go(`${base}/s/${code}`); await p.ev(`document.querySelector('[name=name]').value='${p.name}';document.querySelector('form').requestSubmit()`); ok(`دخول ${p.name}`, await p.until('S')); }));

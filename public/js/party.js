@@ -181,9 +181,8 @@ Object.assign(cinema, {
 const FLAG_TEXT = { quip: { quiet: 'اكتم المايكات وقت الكتابة' }, who: { secret: 'أصوات سرية', quiet: 'اكتم المايكات وقت التصويت' }, draw: { quiet: 'اكتم المايكات وقت الرسم' }, fib: { quiet: 'اكتم المايكات وقت الكتابة' }, stop: { quiet: 'اكتم المايكات وقت الكتابة' }, rather: { secret: 'أصوات سرية' }, taboo: { quiet: 'المتكلم وحده مسموع، والباقي يخمّن كتابة' }, spy: { quiet: 'اكتم المايكات وقت التصويت' } };
 function partySetup() {
   const o = S.opts;
-  const list = Object.entries(CATALOG.OPTS[S.mode]);
-  if (!S.me.host) return `<p class="sum">${list.map(([k, l]) => `${partyLabel(k)[0]}: ${partyLabel(k)[1](o[k] ?? l[0])}`).join('، ')}.</p>`;
-  return `<div class="setup"><div class="pair2">${list.map(([k, l]) => seg(partyLabel(k)[0], `o-${k}`, l.map((v) => [v, partyLabel(k)[1](v)]), o[k], `data-opt="${k}"`)).join('')}</div>${CATALOG.FLAGS[S.mode].map((k) => `<label class="check"><input type="checkbox" data-opt="${k}" data-k="o${k}"${o[k] ? ' checked' : ''}> ${FLAG_TEXT[S.mode][k]}</label>`).join('')}</div>`;
+  const list = Object.entries(CATALOG.OPTS[S.mode]).filter(([k]) => k !== 'rounds');
+  return `<div class="pair2">${list.map(([k, l]) => seg(partyLabel(k)[0], `o-${k}`, l.map((v) => [v, partyLabel(k)[1](v)]), o[k], `data-opt="${k}"`)).join('')}</div>${CATALOG.FLAGS[S.mode].map((k) => `<label class="check"><input type="checkbox" data-opt="${k}" data-k="o${k}"${o[k] ? ' checked' : ''}> ${FLAG_TEXT[S.mode][k]}</label>`).join('')}`;
 }
 const partyLabel = (k) => (k === 'rounds' && S.mode === 'taboo' ? ['كم مرة يشرح كل لاعب', (n) => n] : k === 'rounds' && S.mode === 'draw' ? ['كم مرة يرسم كل لاعب', (n) => n] : k === 'act' && ['draw', 'phone'].includes(S.mode) ? ['وقت الرسم', (n) => `${n} ث`] : k === 'act' && S.mode === 'bomb' ? ['أطول وقت قبل الانفجار', (n) => `${n} ث`] : k === 'write' && S.mode === 'story' ? ['وقت كل كتابة', (n) => `${n} ث`] : k === 'write' && S.mode === 'cards' ? ['وقت اختيار البطاقة', (n) => `${n} ث`] : k === 'vote' && S.mode === 'stop' ? ['وقت المراجعة', (n) => `${n} ث`] : LABEL[k]);
 
@@ -199,20 +198,6 @@ const RULES = {
 };
 const partyRules = () => { const [t, l, v] = RULES[S.mode]; return `<h2>قوانين ${t}</h2><div class="stack rules">${l.map((x) => `<p>${x}</p>`).join('')}<h3>الكلام</h3><p>${v}</p></div>`; };
 
-// ------------------------------------------------------------------ اللعبة القادمة
-
-/** المضيف يضغط لعبة فتبدأ فورًا بنفس الفريق، وغيره يقترح. */
-function nextGame() {
-  const h = S.me.host;
-  const n = S.players.filter((p) => p.on && !p.afk).length;
-  const mine = (S.wish.find((w) => w.id === S.me.id) || {}).mode;
-  return `<section class="nextup"><h3>${h ? 'اختر اللعبة القادمة، وتبدأ فورًا بنفس الفريق' : 'شو نلعب بعدها؟ اقترح على المضيف'}</h3><div class="modes">${Object.entries(MODES).map(([k, m]) => {
-    const by = S.wish.filter((w) => w.mode === k);
-    return `<button type="button" class="mode m-${k}" data-act="${h ? 'nextgame' : 'wish'}" data-m="${k}" data-k="n${k}"${h ? '' : ` aria-pressed="${mine === k}"`}${n < m.min ? ' disabled' : ''}>${icon(MODE_ICON[k])}<span><b>${m.name}</b><small>${n < m.min ? `تحتاج ${m.min} لاعبين` : k === S.mode ? 'مرة ثانية' : MODE_TEXT[k]}</small></span>${by.length ? `<span class="from">${by.map((w) => `<span class="face">${face(who(w.id, ''))}</span>`).join('')}</span>` : ''}</button>`;
-  }).join('')}</div>${h ? `<div>${btn('anymode', 'dice', 'لعبة عشوائية', 'link')}${btn('lobby', 'gear', 'غيّر الإعدادات أولًا', 'link')}</div>` : ''}</section>`;
-}
-acts.nextgame = (d) => say('next', { mode: d.m });
-acts.wish = (d) => { Sfx.play('pick'); say('wish', { mode: d.m }); };
 acts.burn = () => say('burn');
 acts.guess = (d) => say('guess', { text: d.w });
 forms.guess = (f, form) => { say('guess', { text: f.text }); form.reset(); };

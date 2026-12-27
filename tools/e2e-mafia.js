@@ -13,7 +13,7 @@ open(out, async ({ page, ok, wait, errors }) => {
   await a.ev(`document.querySelector('.myface').click()`); await wait(1200); await a.shot('m2-picker');
   await a.ev(`document.querySelector('[data-act=piccat][data-c=animal]').click();document.querySelectorAll('#picgrid button')[3].click();document.querySelector('[data-act=picok]').click()`);
   ok('الصورة المختارة ظهرت', await a.ev(`return document.querySelector('#myface img').src.endsWith('/pfp/'+(myLook-1000)+'.webp')`));
-  await a.ev(`document.querySelector('.m-mafia').click();document.querySelector('[name=name]').value='سلمى';document.querySelector('form').requestSubmit()`);
+  await a.ev(`homeMode='mafia';document.querySelector('[name=name]').value='سلمى';document.querySelector('form').requestSubmit()`);
   ok('فتح روم مافيا', await a.until('S&&S.mode==="mafia"'));
   const code = await a.ev('return S.code');
   for (const p of P.slice(1)) {
@@ -117,7 +117,7 @@ open(out, async ({ page, ok, wait, errors }) => {
   ok('القناص أنهى اللعبة وفازت المدينة', await a.until('S.phase==="end"&&S.round.win==="town"', 24000));
   await wait(2500); await a.shot('m13-win'); await wait(3200); await a.shot('m13-end'); await phone.shot('m13-end-phone');
   await heard('النهاية: الكل يسمع الكل', () => true);
-  await a.ev(`document.querySelector('.nextup [data-m=mafia]').click()`);
+  await a.ev(`say('next',{mode:'mafia'})`);
   ok('لعبة ثانية مباشرة', await phone.until('S.phase==="roles"&&S.me.alive'));
   ok('بلا أخطاء في المتصفحات', !errors.length, errors.join('\n').slice(0, 800));
 });

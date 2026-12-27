@@ -60,7 +60,7 @@ open(out, async ({ page, ok, wait, errors }) => {
   await a.ev("const keep=S.me.to;for(let i=0;i<25;i++){S.me.to=[];Voice.sync(S);S.me.to=keep;Voice.sync(S);}");
   await wait(500);
   ok('تبديل سريع لا يقطع الصوت', await a.ev('return Voice.stats().out.length===2&&Voice.stats().out.every(x=>x[1])'), JSON.stringify(await a.ev('return Voice.stats().out')));
-  await a.ev(`openDialog('guard')`); await wait(300); await a.shot('8-guard');
+  await a.ev(`openDialog('host')`); await wait(300); await a.shot('8-guard');
   await a.ev(`openDialog('person',{id:S.players[1].id})`); await wait(300); await a.shot('9-person');
   await a.ev(`openDialog('sound')`); await wait(300); await a.shot('10-sound'); await a.ev('close()');
   await a.ev(`document.querySelector('[data-act=skip]').click()`);

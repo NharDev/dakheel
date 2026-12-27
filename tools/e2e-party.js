@@ -7,7 +7,7 @@ open(out, async ({ page, ok, wait, errors }) => {
   const P = [await page('سلمى', 1440, 900), await page('كريم', 1440, 900), await page('هبة', 390, 844), await page('رنا', 1440, 900)];
   const [a, b, c] = P;
   await a.go(base); await wait(400); await a.shot('p0-home');
-  await a.ev("document.querySelector('[data-m=quip]').click();document.querySelector('[name=name]').value='سلمى';document.querySelector('form').requestSubmit()");
+  await a.ev("homeMode='quip';document.querySelector('[name=name]').value='سلمى';document.querySelector('form').requestSubmit()");
   ok('فتح الروم', await a.until('S'));
   const code = await a.ev('return S.code');
   await c.go(base); await c.shot('p0-home-phone');
@@ -35,14 +35,14 @@ open(out, async ({ page, ok, wait, errors }) => {
   }
   ok('أضحك جواب: النهاية', await phase('end'));
   await wait(300); ok('المشهد القديم لا يغطي النهاية', await a.ev("return document.querySelector('#splash').hidden"));
-  await b.ev("document.querySelector('.nextup [data-m=who]').click()");
-  await c.ev("document.querySelector('.nextup [data-m=spy]').click()");
+  await b.ev("say('wish',{mode:'who'})");
+  await c.ev("say('wish',{mode:'spy'})");
   ok('اقتراحات الفريق', await a.until('S.wish.length===2'));
   ok('كأس للفائز', await a.ev("return S.players[0].wins===1&&!!document.querySelector('.rank .cups')"));
   await wait(300); await a.shot('p5-end'); await c.shot('p5-end-phone');
 
   // مين فينا: من شاشة النهاية مباشرة
-  await a.ev("document.querySelector('.nextup [data-m=who]').click()");
+  await a.ev("say('next',{mode:'who'})");
   ok('انتقلوا إلى مين فينا بنفس الفريق', await phase('vote') && await c.until("S.mode==='who'"));
   ok('النقاط من الصفر', await a.ev('return S.no===1&&S.players.every(p=>!p.score)'));
   await a.shot('p6-who');
@@ -56,7 +56,7 @@ open(out, async ({ page, ok, wait, errors }) => {
   ok('مين فينا: النهاية', await phase('end'));
 
   // لا تقولها
-  await a.ev("document.querySelector('.nextup [data-m=taboo]').click()");
+  await a.ev("say('next',{mode:'taboo'})");
   ok('لا تقولها بدأت', await phase('act'));
   await wait(3600);
   const star = await a.ev('return S.round.star'); const judge = await a.ev('return S.round.judge');
@@ -78,7 +78,7 @@ open(out, async ({ page, ok, wait, errors }) => {
   ok('لا تقولها: النهاية', await phase('end'));
 
   // الجاسوس
-  await a.ev("document.querySelector('.nextup [data-m=spy]').click()");
+  await a.ev("say('next',{mode:'spy'})");
   ok('الجاسوس بدأت', await phase('roles'));
   const spies = await all('return !!S.me.spy');
   const spy = P[spies.indexOf(true)];

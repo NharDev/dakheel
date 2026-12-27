@@ -19,7 +19,7 @@ open(out, async ({ page, ok, wait, errors }) => {
   const [a, b, c] = P;
   await a.go(base); await a.shot('n0-home');
   await c.go(base); await c.shot('n0-home-phone');
-  await a.ev("document.querySelector('.m-mafia').click();document.querySelector('[name=name]').value='سلمى';document.querySelector('form').requestSubmit()");
+  await a.ev("homeMode='mafia';document.querySelector('[name=name]').value='سلمى';document.querySelector('form').requestSubmit()");
   ok('فتح الروم', await a.until('S'));
   const code = await a.ev('return S.code');
   await Promise.all(P.slice(1).map(async (p) => { await p.go(`${base}/s/${code}`); await p.ev(`document.querySelector('[name=name]').value='${p.name}';document.querySelector('form').requestSubmit()`); ok(`دخول ${p.name}`, await p.until('S')); }));
@@ -30,6 +30,7 @@ open(out, async ({ page, ok, wait, errors }) => {
 
   // الشخصيات
   await wait(300);
+  await a.ev("document.querySelector('[data-act=more]').click()"); await wait(200);
   ok('16 شخصية يختارها المضيف', await a.ev("return document.querySelectorAll('.rpick input').length===16"));
   await a.ev("document.querySelector('.rpick input[data-opt=lawyer]').click()"); ok('المضيف يضيف المحامي', await c.until('S.opts.lawyer'));
   await a.ev("document.querySelector('[data-act=preset][data-p=chaos]').click()"); ok('التوليفة الجاهزة', await c.until('S.opts.jester&&S.opts.killer&&!S.opts.sniper'));
@@ -70,7 +71,7 @@ open(out, async ({ page, ok, wait, errors }) => {
   await b.until("document.querySelector('.msg .gif').naturalWidth"); await b.shot('n5-chat');
 
   // ارسم وخمّن
-  const mode = async (m) => { if (await a.ev("return S.phase==='end'")) return a.ev(`document.querySelector('.nextup [data-m=${m}]').click()`); if (!await a.ev("return S.phase==='lobby'")) { await a.ev("say('lobby')"); await phase('lobby'); } await a.ev(`say('mode',{mode:'${m}'})`); await a.until(`S.mode==='${m}'`); if (m === 'draw') { await wait(200); await a.shot('n6-lobby'); } return a.ev("document.querySelector('#bar [data-act=start]').click()"); };
+  const mode = async (m) => { if (await a.ev("return S.phase==='end'")) return a.ev(`say('next',{mode:'${m}'})`); if (!await a.ev("return S.phase==='lobby'")) { await a.ev("say('lobby')"); await phase('lobby'); } await a.ev(`say('mode',{mode:'${m}'})`); await a.until(`S.mode==='${m}'`); if (m === 'draw') { await wait(200); await a.shot('n6-lobby'); } return a.ev("document.querySelector('#bar [data-act=start]').click()"); };
   await mode('draw'); ok('ارسم وخمّن', await phase('act'));
   const star = at(await a.ev('return S.round.star')); const rest = P.filter((p) => p !== star);
   await wait(400);

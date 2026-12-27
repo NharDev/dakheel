@@ -22,7 +22,7 @@ const TYPES = {
 const ADMIN = process.env.ADMIN_HASH || '184067b84cb584a7a445f5bc145e37c7718d7cfa8a7f9434a1f50176309bbbe2';
 const isAdmin = (key) => crypto.timingSafeEqual(crypto.createHash('sha256').update(String(key || '')).digest(), Buffer.from(ADMIN, 'hex'));
 /** يتغير مع كل تحديث للواجهة، فيعرف المتصفح القديم أن هناك نسخة أحدث. */
-const FACTS = { PHASES: game.PHASES, MODES: game.MODES, OPTS: game.OPTS, FLAGS: game.FLAGS, ROLES: game.ROLES, TEAMS: game.TEAMS, CATS: game.CATS, MAX: game.MAX };
+const FACTS = { PHASES: game.PHASES, MODES: game.MODES, GROUPS: game.GROUPS, DEFS: game.DEFS, PLAN_MAX: game.PLAN_MAX, OPTS: game.OPTS, FLAGS: game.FLAGS, ROLES: game.ROLES, TEAMS: game.TEAMS, CATS: game.CATS, MAX: game.MAX };
 const BUILD = ['js', 'css'].flatMap((d) => fs.readdirSync(path.join(PUBLIC, d)).sort().map((f) => `${d}/${f}`)).concat('index.html')
   .reduce((h, f) => h.update(fs.readFileSync(path.join(PUBLIC, f))), crypto.createHash('md5').update(JSON.stringify(FACTS))).digest('hex').slice(0, 10);
 /** كل ملف له رقم من محتواه، فالتحديث ينزّل ما تغيّر فقط والباقي من ذاكرة المتصفح. */

@@ -5,7 +5,7 @@ open(process.argv[2], async ({ page, ok, wait, errors }) => {
   const P = [await page('سلمى', 1440, 900), await page('كريم', 1440, 900), await page('هبة', 390, 844)];
   const [a, b, c] = P;
   await a.go(base);
-  await a.ev("document.querySelector('[data-m=quip]').click();document.querySelector('[name=name]').value='سلمى';document.querySelector('form').requestSubmit()");
+  await a.ev("homeMode='quip';document.querySelector('[name=name]').value='سلمى';document.querySelector('form').requestSubmit()");
   await a.until('S', 20000);
   const code = await a.ev('return S.code');
   for (const p of [b, c]) { await p.go(`${base}/s/${code}`); await p.ev(`document.querySelector('[name=name]').value='${p.name}';document.querySelector('form').requestSubmit()`); await p.until('S', 20000); }

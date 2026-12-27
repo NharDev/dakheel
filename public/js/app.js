@@ -1,4 +1,4 @@
-/* global mafiaSetup, altOn, boardOpen, gifImg, Easel, Stats, CATALOG, Art, PFPS, Voice, Sfx, Prefs, Admin, mafiaScreens, party, partySetup, nextGame, stage, joke, flyMeme, MEMES */
+/* global firstTime, liveDialog, liveArgs:writable, altOn, boardOpen, gifImg, Easel, Stats, CATALOG, Art, PFPS, Voice, Sfx, Prefs, Admin, mafiaScreens, party, nextGame, stage, joke, flyMeme, MEMES */
 const { PHASES, MODES, OPTS, ROLES, CATS, MAX } = CATALOG;
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -259,8 +259,7 @@ const on = {
     if (S) { $('#play')._html = null; render(); }
     if (d.code === 'no_room' || d.code === 'need_name') {
       const code = session && session.code;
-      if (session) quit();
-      store.del('seat');
+      if (session) { quit(); store.del('seat'); }
       if (d.code === 'need_name' && code) home(code);
     }
     if (arriving) home();
@@ -299,19 +298,15 @@ const splash = {
 
 // ------------------------------------------------------------------ الصفحة الأولى
 
-let homeTab = 'create';
 let memesOpen = false;
 let homeMode = MODES[store.get('mode')] ? store.get('mode') : 'odd';
 const homeFace = () => { const s = store.get('style') || {}; return face({ look: myLook, pic: s.pic, frame: s.frame }); };
 const MODE_TEXT = { odd: 'سؤال للكل، وسؤال مختلف لواحد', draw: 'ارسم والباقي يخمّن', fib: 'اكذب، واكشف الحقيقة', stop: 'ست كلمات بنفس الحرف', rather: 'خياران، والأغلبية تربح', quip: 'اكتب، والأضحك يفوز', who: 'صوّتوا على بعض', taboo: 'اشرحها بلا كلمات ممنوعة', spy: 'الكل يعرف الكلمة إلا واحد', mafia: 'ليل وقتل ونقاش وتصويت', story: 'كل واحد يكمّل قصة غيره', phone: 'اكتب، ارسم، خمّن، واضحك', whose: 'اعترافات بلا أسماء', cards: 'بطاقات مضحكة وحكم', bomb: 'كلمة بسرعة قبل ما تنفجر' };
 const MODE_ICON = { odd: 'people', draw: 'pen', fib: 'mask', stop: 'grid', rather: 'split', quip: 'meme', who: 'hand1', taboo: 'taboo', spy: 'spy', mafia: 'mafia', story: 'book', phone: 'phone', whose: 'quill', cards: 'cards', bomb: 'bomb' };
-/** بطاقات اختيار اللعبة، في الصفحة الأولى وفي الروم للمضيف. */
-const modeCards = (sel, act) => `<div class="modes">${Object.entries(MODES).map(([k, m]) => `<button type="button" class="mode m-${k}" data-act="${act}" data-m="${k}" data-k="m${k}" aria-pressed="${k === sel}">${icon(MODE_ICON[k])}<span><b>${m.name}</b><small>${MODE_TEXT[k]}</small><small>من ${m.min} إلى ${MAX}</small></span></button>`).join('')}</div>`;
 /**
  * جدار الصور خلف الصفحة الأولى، يتحرك بلا نهاية: كل صف نسختان متطابقتان،
  * فحين تخرج الأولى تكون الثانية في مكانها تمامًا ولا يظهر أي قطع.
  */
-const modeAbout = () => `${MODE_TEXT[homeMode]}، من ${MODES[homeMode].min} إلى ${MAX} لاعبًا`;
 let wallSize = '';
 function wall() {
   const el = $('#wall');
@@ -350,14 +345,13 @@ function home(code = (/^\/s\/([A-Za-z0-9]+)/.exec(location.pathname) || [])[1]) 
   const seat = store.get('seat');
   const me = `<div class="ident"><button type="button" class="myface" data-act="pics" data-for="home" aria-label="غيّر صورتك"><span id="myface">${homeFace()}</span><i>${icon('pen')}</i></button><label>اسمك<input name="name" required maxlength="20" autocomplete="nickname" value="${esc(store.get('name') || '')}"></label></div>`;
   const back = seat && (!code || seat.code === code) ? `<button type="button" class="ghost wide" data-act="resume">ارجع إلى مقعدك في الروم <bdi>${esc(seat.code)}</bdi></button>` : '';
-  const form = code ? 'join' : homeTab;
+  const go = code
+    ? `<form data-form="join"><input type="hidden" name="code" value="${esc(code)}">${me}<button class="solid wide huge">ادخل الروم</button></form>`
+    : `<form data-form="create">${me}<button class="solid wide huge">افتح روم جديد</button></form>
+      <form data-form="code" class="havecode"><input name="code" required maxlength="5" minlength="5" autocapitalize="characters" autocomplete="off" dir="ltr" class="code" aria-label="رمز الروم" placeholder="رمز الروم"><button class="ghost">ادخل</button></form>`;
   el.innerHTML = `<div class="intro"><h1>مين الدخيل؟</h1><p${code ? '' : ' id="tag" data-n="0"'}>${code ? `أصحابك في الروم <bdi>${esc(code.toUpperCase())}</bdi>. اكتب اسمك وادخل.` : TAGS[0]}</p></div>
-  <div class="desk">${code ? '' : `<div class="switch">${[['create', 'افتح روم'], ['code', 'عندي رمز']].map(([k, l]) => `<button type="button" data-act="hometab" data-t="${k}" aria-pressed="${k === homeTab}">${l}</button>`).join('')}</div>`}
-  ${form === 'join' ? `<form data-form="join"><input type="hidden" name="code" value="${esc(code)}">${me}<button class="solid wide">ادخل الروم</button></form>`
-    : form === 'code' ? '<form data-form="code"><input name="code" required maxlength="5" minlength="5" autocapitalize="characters" autocomplete="off" dir="ltr" class="code" aria-label="رمز الروم" placeholder="ABCDE"><button class="solid wide">التالي</button></form>'
-      : `<form data-form="create">${modeCards(homeMode, 'homemode').replace('"modes"', '"modes mini"')}<p id="modeabout">${modeAbout()}</p>${me}<button class="solid wide">افتح الروم</button></form>`}
-  ${back}${code ? '<button type="button" class="link" data-act="fresh">أريد فتح روم جديد</button>' : ''}</div>
-  <div class="foot">${btn('dlg', 'palette', 'الثيمات', 'link', 'data-kind="ui" data-k="themes"')}${btn('dlg', 'cup', 'مستواي', 'link', 'data-kind="stats" data-k="stats"')}${btn('dlg', 'gear', 'الإعدادات', 'link', 'data-kind="sound"')}${Admin.key ? btn('admin', 'shield', 'لوحة الأدمن', 'link') : ''}</div>`;
+  <div class="desk">${back}${go}${code ? '<button type="button" class="link" data-act="fresh">أريد فتح روم جديد</button>' : ''}</div>
+  <div class="foot">${btn('dlg', 'grid', 'شوف الألعاب', 'link', 'data-kind="games"')}${btn('dlg', 'menu', 'القائمة', 'link', 'data-kind="menu"')}</div>`;
 }
 
 // ------------------------------------------------------------------ الروم
@@ -377,6 +371,7 @@ function render() {
   Easel.sync();
   Reader.tick();
   Stats.watch();
+  liveDialog();
   if ($('#splash').dataset.of !== sceneOf()) $('#splash').hidden = true;
   stage();
   const c = $('#check');
@@ -391,11 +386,11 @@ function render() {
 function top_() {
   const ic = (act, i, l, d) => btn(act, i, l, 'ic', `title="${l}" ${d}`);
   paint($('#top'), `<div class="brand"><h1>${MODES[S.mode].name}</h1><button type="button" class="link codebtn" data-act="copy" data-k="copytop" title="انسخ الرابط"><bdi>${S.code}</bdi>${icon(S.locked ? 'lock' : 'copy')}</button></div>
-  <div class="tools">${btn('copy', 'plus', 'ادعُ أصحابك', 'ghost')}${S.me.role ? btn('dlg', S.me.role, `دورك: ${ROLES[S.me.role]}`, `rolechip r-${S.me.role}`, 'data-kind="role"') : ''}${ic('dlg', 'book', 'القوانين', 'data-kind="rules"')}${S.me.host ? ic('dlg', 'shield', 'إدارة الروم', 'data-kind="guard"') : ''}${Admin.key ? ic('admin', 'crown', 'لوحة الأدمن', '') : ''}${ic('dlg', 'palette', 'الثيمات', 'data-kind="ui" data-k="themes"')}${ic('dlg', 'gear', 'الإعدادات', 'data-kind="sound"')}${ic('dlg', 'leave', 'خروج', 'data-kind="leave"')}</div>`);
+  <div class="tools">${btn('copy', 'plus', 'ادعُ أصحابك', 'ghost')}${S.me.role ? btn('dlg', S.me.role, `دورك: ${ROLES[S.me.role]}`, `rolechip r-${S.me.role}`, 'data-kind="role"') : ''}${S.me.host ? btn('dlg', 'shield', 'لوحة المضيف', 'ghost hostbtn', 'data-kind="host"') : ''}${ic('dlg', 'book', 'كيف نلعب', 'data-kind="rules"')}${ic('dlg', 'menu', 'القائمة', 'data-kind="menu"')}</div>`);
 }
 function nowLine() {
   const wait = S.pause ? `<div class="line pause"><p>الوقت متوقف. ${S.pause.length ? `ننتظر رجوع ${S.pause.map(esc).join(' و')} بعد التحديث` : 'نكمل الآن'}</p>${S.me.host ? `<div>${btn('skip', null, 'أكملوا بدونهم', 'ghost', 'data-k="go"')}</div>` : ''}</div>` : '';
-  paint($('#now'), wait + (Voice.locked() ? `<div class="line"><p>صوت الروم متوقف في متصفحك.</p><div>${btn('unlock', null, 'شغّل الصوت', 'solid')}</div></div>` : ''));
+  paint($('#now'), wait + firstTime() + (Voice.locked() ? `<div class="line"><p>صوت الروم متوقف في متصفحك.</p><div>${btn('unlock', null, 'شغّل الصوت', 'solid')}</div></div>` : ''));
 }
 function queue() {
   paint($('#queue'), S.waiting.length ? `<ul>${S.waiting.map((w) => `<li class="door"><div class="face">${Art.pfp(w.look)}</div><p><b>${esc(w.name)}</b> يحاول الدخول<span>${esc(w.why)}</span></p><div>${btn('admit', null, 'وافق', 'yes', `data-id="${w.id}" data-v="1"`)}${btn('admit', null, 'ارفض', 'no', `data-id="${w.id}"`)}</div></li>`).join('')}</ul>` : '');
@@ -408,21 +403,6 @@ const head = (note = '') => `<div class="qhead"><span>${S.mode === 'mafia' ? (S.
 const LABEL = { mafia: ['عدد المافيا', (n) => n || 'تلقائي'], night: ['مدة الليل', (n) => `${n} ث`], turn: ['دور كل لاعب في الكلام', (n) => (n ? `${n} ث` : 'بدون')], last: ['الكلمة الأخيرة', (n) => (n ? `${n} ث` : 'بدون')], act: ['وقت الشرح', (n) => `${n} ث`], rounds: ['عدد الجولات', (n) => n], write: ['وقت الكتابة', (n) => `${n} ث`], talk: ['وقت النقاش', (n) => (n ? `${n / 60} د` : 'مفتوح')], vote: ['وقت التصويت', (n) => `${n} ث`] };
 
 const screens = {
-  lobby() {
-    const o = S.opts;
-    const fun = !!party[S.mode];
-    const n = S.players.filter((p) => p.on && !p.afk).length;
-    const pick = (k) => seg(LABEL[k][0], `o-${k}`, OPTS[S.mode][k].map((v) => [v, LABEL[k][1](v)]), o[k], `data-opt="${k}"`);
-    const flag = (k, l) => `<label class="check"><input type="checkbox" data-opt="${k}" data-k="o${k}"${o[k] ? ' checked' : ''}> ${l}</label>`;
-    const maf = S.mode === 'mafia';
-    const { min } = MODES[S.mode];
-    const set = maf ? mafiaSetup() : fun ? partySetup() : !S.me.host ? `<p class="sum">${o.rounds} جولات، ${o.write} ثانية للكتابة، و${o.talk ? `${o.talk / 60} دقيقة للنقاش` : 'نقاش بلا وقت'}. الأسئلة: ${o.cats.map((c) => CATS[c]).join('، ')}.</p>`
-        : `<div class="setup"><fieldset class="cats"><legend>أنواع الأسئلة</legend><div>${Object.entries(CATS).map(([k, l]) => `<label><input type="checkbox" data-cat="${k}" data-k="c${k}"${o.cats.includes(k) ? ' checked' : ''}><span>${l}</span></label>`).join('')}</div></fieldset>
-      <div class="pair2">${pick('rounds')}${pick('talk')}${pick('write')}${pick('vote')}${pick('turn')}</div>${flag('show', 'اكشف سؤال الأغلبية وقت النقاش')}${flag('quiet', 'اكتم المايكات وقت الكتابة والتصويت')}</div>`;
-    return `<section class="lobby"><div class="invite"><p>رمز الروم</p><strong dir="ltr">${S.code}</strong>${btn('copy', 'copy', 'انسخ رابط الدعوة', 'solid', 'data-k="copybig"')}</div>
-      ${S.me.host ? `${modeCards(S.mode, 'mode').replace('"modes"', '"modes mini"')}<p id="modeabout">${MODE_TEXT[S.mode]}</p><div class="mid">${btn('anymode', 'dice', 'لعبة عشوائية', 'link')}</div>` : ''}
-      ${set}${n < min ? `<p class="sum strong">نحتاج ${min} لاعبين على الأقل لنبدأ.</p>` : S.me.host ? '' : '<p class="sum strong">بانتظار المضيف ليبدأ.</p>'}</section>`;
-  },
   write() {
     const r = S.round;
     if (!S.me.in) return `<section class="q">${head()}<h2>دخلت أثناء الجولة</h2><p class="sub">تتفرج على هذه، وتلعب من الجولة القادمة.</p></section>`;
@@ -557,13 +537,12 @@ function bar() {
   const ready = S.phase === 'talk' && S.me.in && (!maf || S.me.alive) ? btn('ready', 'vote', S.me.ready ? 'لست جاهزًا' : 'جاهز للتصويت', S.me.ready ? 'active' : '') : '';
   const pass = S.phase === 'last' && S.me.voice === 'turn' ? btn('pass', 'check', 'أنهيت كلامي', 'solid') : '';
   const few = S.players.filter((p) => p.on && !p.afk).length < MODES[S.mode].min;
-  const go = h && S.phase === 'lobby' ? btn('start', 'next', 'ابدأ اللعبة', few ? '' : 'solid', few ? 'disabled' : '') : '';
+  const go = !h ? '' : S.phase === 'lobby' ? btn('start', 'next', 'ابدأ اللعبة', few ? 'go1' : 'solid go1', few ? 'disabled' : '') : S.phase === 'end' && S.up ? btn('gonext', 'next', `ابدأ ${MODES[S.up].name}`, 'solid go1') : '';
   const label = { write: 'أنهِ الكتابة', turns: 'تخطَّ الدور', talk: 'ابدأ التصويت', roles: maf ? 'ابدأ الليل' : 'ابدأ التلميحات', act: S.mode === 'bomb' ? '' : 'أنهِ الدور', read: 'التالي', guess: 'أكمل', morning: 'ابدأ النقاش', out: 'أكمل', ...(maf ? {} : { vote: 'أنهِ التصويت' }) }[S.phase];
   const skip = h && label ? btn('skip', 'next', label) : '';
-  const stop = h && !['lobby', 'end'].includes(S.phase) ? btn('dlg', 'x', 'أوقف اللعبة', '', 'data-kind="stop"') : '';
   const memes = S.me.chat ? btn('memes', 'meme', 'ميمز', memesOpen ? 'active' : '') : '';
   const strip = memes && memesOpen ? `<div class="memes">${MEMES.map((n) => `<button type="button" data-act="react" data-n="${n}" data-k="mm${n}" aria-label="أرسل ميم"><img src="/pfp/${n}.webp" alt=""></button>`).join('')}</div>` : '';
-  paint($('#bar'), `${strip}${voiceLine()}<div class="dock">${mic}${ready}${pass}${memes}${S.me.chat ? btn('board', 'sound', 'أصوات', boardOpen ? 'active' : '') : ''}${btn('side', 'chat', unread ? `المحادثة (${unread})` : 'المحادثة', 'sider')}</div>${go || skip || stop ? `<div class="dock">${go}${skip}${stop}</div>` : ''}`);
+  paint($('#bar'), `${strip}${voiceLine()}<div class="dock">${mic}${ready}${pass}${memes}${S.me.chat ? btn('board', 'sound', 'أصوات', boardOpen ? 'active' : '') : ''}${btn('side', 'chat', unread ? `المحادثة (${unread})` : 'المحادثة', 'sider')}</div>${go || skip ? `<div class="dock">${go}${skip}</div>` : ''}`);
 }
 
 /** ما يتغير بين رسائل السيرفر: العدّادات وهالة المتكلم وإرسال المسودة قبل انتهاء الوقت. */
@@ -608,12 +587,6 @@ const options = (o, sel) => Object.entries(o).map(([k, l]) => `<option value="${
 
 const opened = {}; // ما يُنفَّذ بعد فتح نافذة معينة
 const dialogs = {
-  guard() {
-    const g = S.guard;
-    const box = (k, l) => `<label class="check"><input type="checkbox" data-guard="${k}"${g[k] ? ' checked' : ''}> ${l}</label>`;
-    return `<h2>إدارة الروم</h2><div class="stack"><h3>الباب</h3><label class="check"><input type="checkbox" data-lock="1"${S.locked ? ' checked' : ''}> اقفل الروم فلا يدخله أحد جديد</label>${box('device', 'حساب واحد لكل جهاز، وما زاد يحتاج موافقتك')}${box('everyone', 'كل من يدخل يحتاج موافقتك')}<p class="hint">من تخرجه لا يعود من جهازه إلا بموافقتك. الروم يتسع لـ ${MAX} لاعبًا.</p>
-    <h3>الحضور</h3>${field('اسأل «هل أنت هنا؟» بعد خمول', `<select data-guard="idle">${options({ 3: '3 دقائق', 5: '5 دقائق', 10: '10 دقائق', 20: '20 دقيقة', 0: 'لا تسأل' }, String(g.idle))}</select>`)}${box('kick', 'أخرج من يبقى AFK خمس دقائق')}<h3>المرح</h3>${box('board', 'اسمح بالساوند بورد')}<p class="hint">لكتم لاعب أو إخراجه أو تسليمه الاستضافة، اضغط على صورته.</p></div>`;
-  },
   person({ id }) {
     const p = byId(id);
     if (!p) return '<h2>غادر الروم</h2>';
@@ -631,7 +604,9 @@ function openDialog(kind, args = {}) {
   const d = $('#dlg');
   if (Voice.testing) Voice.test(false);
   d.dataset.kind = kind;
-  d.innerHTML = `<button type="button" class="closex" data-act="close" aria-label="أغلق">${icon('x')}</button>${dialogs[kind](args)}`;
+  liveArgs = args;
+  d._live = dialogs[kind](args);
+  d.innerHTML = `<button type="button" class="closex" data-act="close" aria-label="أغلق">${icon('x')}</button>${d._live}`;
   d.classList.toggle('big-dlg', kind.startsWith('adm'));
   if (!d.open) d.showModal();
   d.scrollTo({ top: 0, behavior: 'instant' });
@@ -669,11 +644,8 @@ const acts = {
   mic: toggleMic,
   unlock: () => Voice.unlock().then(nowLine),
   start: () => say('start'),
-  mode: (d) => say('mode', { mode: d.m }),
-  homemode(d) { homeMode = d.m; store.set('mode', homeMode); document.querySelectorAll('.mode').forEach((b) => b.setAttribute('aria-pressed', b.dataset.m === homeMode)); $('#modeabout').innerHTML = modeAbout(); },
   pass: () => say('pass'),
   memes() { memesOpen = !memesOpen; if (memesOpen && boardOpen) acts.board(); bar(); },
-  anymode() { const l = Object.keys(MODES).filter((k) => k !== S.mode && S.players.filter((p) => p.on && !p.afk).length >= MODES[k].min); if (!l.length) return toast('تحتاجون لاعبين أكثر.'); const m = l[Math.floor(Math.random() * l.length)]; Sfx.play('pop'); say(S.phase === 'end' ? 'next' : 'mode', { mode: m }); },
   react: (d) => say('react', { n: +d.n }),
   pick(d) { Sfx.play('pick'); say('pick', { id: d.id, ...(altOn() ? { alt: true } : {}) }); },
   skip: () => say('skip'),
@@ -693,7 +665,6 @@ const acts = {
   update() { store.del('tried', sessionStorage); refresh('manual'); },
   giveup() { if (ws) { ws.onclose = ws.onmessage = ws.onopen = null; ws.close(); ws = null; } quit(); },
   resume() { const s = store.get('seat'); if (s) { session = s; enter('join', s); } },
-  hometab(d) { homeTab = d.t; home(); },
   fresh() { history.replaceState(null, '', '/'); home(); }
 };
 document.addEventListener('click', (e) => {
@@ -709,9 +680,14 @@ document.addEventListener('change', ({ target: e }) => {
 });
 
 const forms = {
-  create(f) { store.set('name', f.name); enter('create', { ...f, ...myCard(), mode: homeMode }); },
+  create(f) { store.set('name', f.name); enter('create', { ...f, ...myCard(), mode: homeMode, setups: store.get('setups') || undefined }); },
   join(f) { store.set('name', f.name); enter('join', { ...f, ...myCard() }); },
-  code(f) { history.replaceState(null, '', `/s/${encodeURIComponent(f.code.toUpperCase())}`); home(); },
+  /** الاسم مكتوب فوق: يدخل مباشرة. */
+  code(f) {
+    const name = $('[name=name]').value.trim();
+    if (!name) { toast('اكتب اسمك أولًا.'); return $('[name=name]').focus(); }
+    forms.join({ code: f.code.trim().toUpperCase(), name });
+  },
   answer(f) { editing = ''; say('answer', { round: S.round.id, text: f.text }); },
   chat(f, form) { const text = $('#chattext').value.trim(); if (text) say('chat', { text }); form.reset(); }
 };
