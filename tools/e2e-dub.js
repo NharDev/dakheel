@@ -117,7 +117,7 @@ open(out, async ({ page, ok, wait, errors }) => {
   await Promise.all([a, c].map((p) => p.ev(tap)));
   await b.ev("say('fin',{on:true})"); await c.ev("say('fin',{on:true})");
   ok('العرض بدأ عند الكل', (await Promise.all(P.map((p) => p.until("S.phase==='read'")))).every(Boolean)); await wait(800); await both('d8-lead');
-  await a.until('Dub.screen.run&&Dub.screen.run.clock()>8'); await both('d9-watch'); await flat('العرض');
+  await a.until('Dub.screen.run&&Dub.screen.run.clock()>8'); await both('d9-watch'); ok('العرض: اسم المدبلج بلا ترجمة', await a.ev("const x=$('#dub .subs');return !!x.querySelector('.act1 b')&&!x.querySelector('p')")); await flat('العرض');
   const at = await Promise.all([a, c].map((p) => p.ev('return [Dub.screen.run.clock(),$("#dub video").currentTime,Date.now()]')));
   ok('الكل في نفس اللحظة', Math.abs((at[0][0] - at[0][2] / 1000) - (at[1][0] - at[1][2] / 1000)) < 0.25, JSON.stringify(at.map((x) => x.slice(0, 2))));
   ok('الصورة مع الساعة', at.every((x) => Math.abs(x[0] - x[1]) < 0.35));

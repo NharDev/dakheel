@@ -260,12 +260,11 @@ const lineText = (l) => `<p${l.x === 'fx' ? ' class="fxline"' : ''}>${esc(l.ar)}
 const plainSubs = (c, have = () => false) => (i) => (i < 0 || (c.lines[i].x && !have(i)) ? '' : `<div><b>${esc(c.cast[c.lines[i].c])}</b>${lineText(c.lines[i])}</div>`);
 /** تسجيلات فريق واحد. */
 const takesOf = (r, part) => r.takes.filter((t) => r.teams[part].ids.includes(t.by));
-/** في العرض: صورة من يمثّل الجملة واسمه فوق ترجمتها. */
+/** في العرض لا ترجمة: فقط من يدبلج الآن وشخصيته، في الزاوية. الجملة الأصلية بلا شيء. */
 const castSubs = (c, r, part) => (i) => {
   if (i < 0) return '';
   const by = takesOf(r, part).filter((t) => t.n === i).map((t) => who(t.by, r.names[t.by]));
-  if (c.lines[i].x && !by.length) return '';
-  return `<div>${by.length ? `<span class="act1">${by.map((p) => `<span class="face">${face(p)}</span><b>${esc(p.name)}</b>`).join('')}</span>` : `<b>${esc(c.cast[c.lines[i].c])}</b>`}${lineText(c.lines[i])}</div>`;
+  return by.map((p) => `<span class="act1"><span class="face">${face(p)}</span><span><b>${esc(p.name)}</b><small>${esc(c.cast[c.lines[i].c])}</small></span></span>`).join('');
 };
 
 // ------------------------------------------------------------------ المشهد داخل الروم
