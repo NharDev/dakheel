@@ -41,7 +41,7 @@ module.exports = ({ MIN, setPhase, err, OK, fx, give, any, uid, cancel, onOf, ta
   const linesOf = (r, id) => r.by.map((l, i) => (l.includes(id) ? i : -1)).filter((i) => i >= 0);
 
   function begin(room, r) {
-    Object.assign(r, { stage: 'pick', clip: '', by: [], takes: new Map(), pcm: new Map() });
+    Object.assign(r, { stage: 'pick', clip: '', by: [], takes: new Map(), pcm: new Map(), raw: true });
     setPhase(room, 'vote', room.opts.vote * 1000);
   }
   function record(room) {
@@ -149,8 +149,8 @@ module.exports = ({ MIN, setPhase, err, OK, fx, give, any, uid, cancel, onOf, ta
     if (room.phase !== 'act') return {};
     return { lines: linesOf(r, me.id), takes: Object.fromEntries(linesOf(r, me.id).map((n) => [n, r.takes.get(`${n}:${me.id}`)]).filter(([, id]) => id)), fin: r.ready.has(me.id) };
   }
-  /** التسجيل نفسه، ويُطلب برقمه. */
-  const pcm = (room, id) => { const b = room.round && room.round.pcm && room.round.pcm.get(id); return b ? Buffer.from(b) : null; };
+  /** التسجيل نفسه، ويُطلب برقمه. جولة بدأت بالصيغة القديمة تُعرض بالصوت الأصلي بدل ضجيج. */
+  const pcm = (room, id) => { const b = room.round && room.round.raw && room.round.pcm && room.round.pcm.get(id); return b ? Buffer.from(b) : null; };
   return { pcm, begin, take, done, vote, settle, drop, view, mine };
 };
 Object.assign(module.exports, { CLIPS, castOf, RATE, LEAD_MS });
