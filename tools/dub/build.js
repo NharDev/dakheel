@@ -78,7 +78,7 @@ async function make(c) {
   lines.forEach((l, i) => { l.t = tones[c.id][i]; if (l.x !== 'say' && leaks(full, bed, l)) l.k = 1; }); // k: لا نبقي من الخلفية إلا دمدمتها
   const v = require('crypto').createHash('md5').update(fs.readFileSync(`${base}.mp4`)).update(fs.readFileSync(`${base}.m4a`)).digest('hex').slice(0, 6);
   console.log(c.id, len, 's', lines.length, 'جمل', cast.length, 'أدوار', Math.round((fs.statSync(`${base}.mp4`).size + fs.statSync(`${base}.m4a`).size) / 1024), 'KB');
-  return { id: c.id, name: c.name, from: c.from, by: 'الحقوق لأصحاب العمل', v, dur: r2(end + POST), from0: PRE, to0: r2(end), core: c.cast.length, cast, lines };
+  return { id: c.id, name: c.name, from: c.from, by: c.by || 'الحقوق لأصحاب العمل', v, dur: r2(end + POST), from0: PRE, to0: r2(end), core: c.cast.length, cast, lines };
 }
 
 (async () => {
