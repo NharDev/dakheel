@@ -642,7 +642,7 @@ function clipCards() {
   const votes = group(S.round.votes);
   const top = Math.max(1, ...Object.values(votes).map((v) => v.length));
   const n = playing().length;
-  return `<section class="clips">${CATALOG.CLIPS.map((c) => {
+  return `<section class="clips">${[...CATALOG.CLIPS].reverse().sort((a, b) => Math.abs(a.core - n) - Math.abs(b.core - n)).map((c) => {
     const v = votes[c.id] || [];
     const mine = S.me.vote === c.id;
     return `<article class="clip${mine ? ' picked' : ''}${v.length === top ? ' lead' : ''}"><button type="button" class="pickclip" data-act="vote" data-id="${c.id}" data-k="c${c.id}" aria-pressed="${mine}"${S.me.in ? '' : ' disabled'}>
