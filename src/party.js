@@ -44,10 +44,11 @@ module.exports = ({ emit, byId, present, setPhase, log, startTurns, err, OK, fx 
 
   const more = makeMore({ MIN, RESULT_MS, plain, byId, present, setPhase, err, OK, fx, give, draw, any, shuffle, uid, cancel, onOf, tally });
 
-  const dub = makeDub({ MIN, setPhase, err, OK, fx, give, any, uid, cancel, onOf, tally, shuffle });
+  const dub = makeDub({ MIN, byId, setPhase, err, OK, fx, give, any, uid, cancel, onOf, tally, shuffle });
 
   function start(room, list) {
     room.queue = [];
+    room.starred = [];
     for (let i = 0; QUEUED.includes(room.mode) && i < room.opts.rounds; i++) room.queue.push(...shuffle(list.map((p) => p.id)));
     room.total = QUEUED.includes(room.mode) ? room.queue.length : room.opts.rounds;
     return begin(room);
@@ -65,6 +66,7 @@ module.exports = ({ emit, byId, present, setPhase, log, startTurns, err, OK, fx 
     if (QUEUED.includes(room.mode)) {
       while (room.queue.length && !ids.includes(star)) star = room.queue.shift();
       if (!ids.includes(star)) return setPhase(room, 'end');
+      room.starred = [...(room.starred || []), star];
     }
     if (!again) room.no += 1;
     const r = room.round = { id: uid(), kind: room.mode, ids, names: new Map(list.map((p) => [p.id, p.name])), answers: new Map(), votes: new Map(), ready: new Set(), order: [], points: {}, void: '' };
@@ -103,6 +105,21 @@ module.exports = ({ emit, byId, present, setPhase, log, startTurns, err, OK, fx 
       setPhase(room, 'act', room.opts.act * 1000);
     }
     return OK;
+  }
+  /** لاعب رجع أو دخل وسط الجولة. ما يعتمد على توزيع سابق (دور الجاسوس، ترتيب الدفاتر) له شرطه. */
+  function enlist(room, p) {
+    const r = room.round;
+    if (QUEUED.includes(r.kind) && !r.ids.includes(p.id) && !room.queue.includes(p.id) && !(room.starred || []).includes(p.id)) { room.queue.push(p.id); room.total += 1; }
+    if (r.kind === 'dub') return dub.enlist(room, p);
+    if (r.ids.includes(p.id)) return undefined;
+    const { phase } = room;
+    if (more.is(r.kind)) { if (!more.enlist(room, p)) return undefined; } else {
+      const open = { quip: 'write', fib: 'write', stop: 'write', who: 'vote', rather: 'vote', spy: 'roles', draw: 'act', taboo: 'act' };
+      if (open[r.kind] !== phase) return undefined;
+    }
+    r.ids.push(p.id);
+    r.names.set(p.id, p.name);
+    return undefined;
   }
   function cancel(room, why) {
     room.round.void = why;
@@ -373,6 +390,6 @@ module.exports = ({ emit, byId, present, setPhase, log, startTurns, err, OK, fx 
   /** رسومات «تلفون خربان» محفوظة مع الجولة، وتُطلب بالرقم. */
   const art = (room, id) => (room.round && room.round.art && room.round.art.get(id)) || '';
   const myInk = (room, p) => (room.mode === 'phone' ? (more.pad(room, p) || { ink: [] }).ink : room.round.ink || []);
-  return { dub, art, myInk, takes: (room) => more.is(room.mode), take: more.take, is, fill, badFib, ink, mayTalk, openVote, start, next, settle, vote, guess, pass, burn, drop, view, mine };
+  return { enlist, dub, art, myInk, takes: (room) => more.is(room.mode), take: more.take, is, fill, badFib, ink, mayTalk, openVote, start, next, settle, vote, guess, pass, burn, drop, view, mine };
 };
 Object.assign(module.exports, { CLIPS: makeDub.CLIPS, KINDS, MIN, plain, starts });

@@ -159,9 +159,19 @@ function createRoom(d) {
   rooms.set(room.code, room);
   return { room, player: addPlayer(room, ask) };
 }
+/** دخل أو رجع وسط اللعب: يدخل الجولة الجارية ما دام دوره لم يفت، بدل أن ينتظر التالية. */
+function enlist(room, p) {
+  const r = room.round;
+  if (!r || r.void || idle(room)) return;
+  if (party.is(room)) { party.enlist(room, p); return; }
+  if (room.mode !== 'odd' || room.phase !== 'write' || r.ids.includes(p.id)) return;
+  r.ids.push(p.id);
+  r.names.set(p.id, p.name);
+}
 function comeBack(room, p, d) {
   Object.assign(p, { hold: 0, mic: d.mic === true, connected: true, goneAt: 0, gone: false, net: 0 });
   here(p);
+  enlist(room, p);
   return { room, player: p, returned: true };
 }
 function full(room, ask) {
@@ -180,19 +190,33 @@ function joinRoom(d) {
   if (!ask.name) return err('اكتب اسمك أولًا.', 'need_name');
   const twins = ask.device ? room.players.filter((p) => p.device === ask.device) : [];
   // نفس الجهاز ونفس الاسم والمقعد فارغ: هو نفسه عاد
-  const mine = twins.find((p) => !p.connected && p.name === ask.name);
+  // (واتصاله القديم قد يبدو حيًا ثواني بعد انقطاعه)
+  const mine = twins.find((p) => p.name === ask.name);
   if (mine) return comeBack(room, mine, d);
-  if (room.locked) return err('الروم مقفل الآن.');
-  const no = full(room, ask);
+  // نفس الجهاز وكتب اسمًا آخر، ومقعده السابق فارغ: يأخذه بنقاطه ودوره
+  if (room.guard.device && twins.length === 1 && !twins[0].connected && !room.players.some((p) => p.name === ask.name)) {
+    const [p] = twins;
+    if (!p.locked) {
+      log(room, `${p.name} رجع باسم ${ask.name}`);
+      p.name = ask.name;
+      if (room.round && room.round.names.has(p.id)) room.round.names.set(p.id, p.name);
+    }
+    return comeBack(room, p, d);
+  }
+  // رجع من جهاز أو متصفح آخر بنفس الاسم: لا نثبت أنه هو، فيقرر المضيف ثم يأخذ مقعده نفسه
+  const lost = room.players.find((p) => p.name === ask.name && !p.connected);
+  if (room.locked && !lost) return err('الروم مقفل الآن.');
+  const no = lost ? null : full(room, ask);
   if (no) return no;
   let why = '';
-  if (ask.device && room.barred.has(ask.device)) why = 'أُخرج من هذا الروم سابقًا';
+  if (lost) why = 'يقول إنه نفس اللاعب المنقطع، ورجع من جهاز ثانٍ';
+  else if (ask.device && room.barred.has(ask.device)) why = 'أُخرج من هذا الروم سابقًا';
   else if (room.guard.device && twins.length) why = `نفس جهاز ${twins[0].name}`;
   else if (room.guard.device && !ask.device) why = 'جهازه غير معروف';
   else if (room.guard.everyone) why = 'الدخول بموافقتك';
-  if (!why) return { room, player: addPlayer(room, ask) };
+  if (!why) { const player = addPlayer(room, ask); enlist(room, player); return { room, player }; }
   if (room.waiting.length >= 20 || (ask.device && room.waiting.filter((w) => w.device === ask.device).length >= 2)) return err('طلبات الدخول كثيرة الآن، انتظر رد المضيف.');
-  const w = { ...ask, id: uid(5), why, at: now() };
+  const w = { ...ask, id: uid(5), why, at: now(), seat: lost ? lost.id : '' };
   room.waiting.push(w);
   const host = hostOf(room);
   if (host) emit(room, 'fx', { kind: 'knock', name: w.name, why }, host.id);
@@ -591,11 +615,15 @@ const hostActs = {
     const w = room.waiting.find((x) => x.id === d.id);
     if (!w) return null;
     if (d.accept !== true) { refuse(room, w, 'لم يوافق المضيف على دخولك.'); return OK; }
-    const no = full(room, w);
+    const old = w.seat && byId(room, w.seat);
+    if (old && old.connected) { refuse(room, w, 'رجع صاحب هذا الاسم. ادخل باسم آخر.'); return OK; }
+    const no = old ? null : full(room, w);
     if (no) return no;
     room.waiting = room.waiting.filter((x) => x !== w);
     if (w.device) room.barred.delete(w.device);
-    emit(room, '_door', { id: w.id, player: addPlayer(room, w) });
+    const player = old || addPlayer(room, w);
+    if (old) { old.device = w.device; comeBack(room, old, {}); } else enlist(room, player);
+    emit(room, '_door', { id: w.id, player });
     return OK;
   },
   mute(room, p, d) {
@@ -673,16 +701,13 @@ const playerActs = {
     settle(room);
     return OK;
   },
-  /** حركة على الجهاز. الكلام في المايك يكفي وحده جوابًا على سؤال الحارس. */
-  alive(room, p, d) {
-    if (d.talk !== true || !(p.check || p.afk)) return null;
-    here(p);
-    return OK;
-  },
+  /** حركة على الجهاز أو كلام في المايك: صاحبه موجود، ولا نطلب منه ضغطة. */
+  alive: (room, p) => playerActs.here(room, p),
   here(room, p) {
     if (!p.check && !p.afk) return null;
     if (p.afk) log(room, `عاد ${p.name}`);
     here(p);
+    enlist(room, p);
     return OK;
   },
   /** رد بصورة يظهر فوق وجهه، ولمن يحق له أن يقرأ رسالته الآن فقط. */

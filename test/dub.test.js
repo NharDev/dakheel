@@ -6,7 +6,7 @@ const fs = require('fs');
 const path = require('path');
 const v8 = require('v8');
 const g = require('../src/game');
-const { CLIPS, deal, teamsOf, spanOf, RATE } = require('../src/dub');
+const { CLIPS, teamsOf, spanOf, RATE } = require('../src/dub');
 
 const dev = () => crypto.randomBytes(16).toString('hex');
 function table(n = 4, opts) {
@@ -41,7 +41,7 @@ test('المقاطع: 15 على الأقل، وكل جملة داخل المقط
   }
 });
 
-test('التوزيع: كل دور لشخص واحد، ولكل لاعب دور، والشخصيات كلها مأخوذة مهما كان العدد', () => {
+test('التوزيع: كل دور لشخص واحد، ولكل لاعب دور، ولا يسجل أحد شخصيتين مهما كان العدد', () => {
   for (const c of CLIPS) for (let n = 1; n <= 12; n++) {
     const ids = Array.from({ length: n }, (_, i) => `p${i}`);
     const teams = teamsOf(c, ids);
@@ -51,10 +51,10 @@ test('التوزيع: كل دور لشخص واحد، ولكل لاعب دور،
     for (const t of teams) {
       assert.deepEqual([...new Set(t.by.filter(Boolean))].sort(), [...t.ids].sort(), `${c.id} ${n}`);
       c.cast.forEach((_, k) => assert.equal(new Set(c.lines.map((l, i) => (l.c === k ? t.by[i] : null)).filter((v) => v !== null)).size, 1, `${c.id} ${n}: ${c.cast[k]}`));
-      assert.ok(c.lines.every((l, i) => l.x || t.by[i]), c.id);
+      t.ids.forEach((id) => assert.equal(new Set(c.lines.filter((_, i) => t.by[i] === id).map((l) => l.c)).size, 1, `${c.id} ${n}: شخصية واحدة لكل لاعب`));
+      if (t.ids.length >= c.core) assert.ok(c.lines.every((l, i) => l.x || t.by[i]), c.id);
       if (t.ids.length <= c.core) assert.ok(c.lines.every((l, i) => !l.x || !t.by[i]), c.id);
     }
-    if (n <= c.core) { const by = deal(c, ids, true); ids.forEach((id) => assert.equal(new Set(c.lines.filter((_, i) => by[i] === id).map((l) => l.c)).size, 1)); }
   }
 });
 
@@ -112,7 +112,7 @@ test('إعادة التسجيل: رفع قديم وصل متأخرًا لا يح
 
 test('بلا سؤال: التأقلم يبدأ وحده', () => {
   const t = table(3, { ask: false }); pick(t, 'hammer'); assert.equal(t.room.phase, 'act');
-  assert.ok(t.ps.every((_, i) => t.v(i).me.lines.length >= 3));
+  assert.ok(t.ps.every((_, i) => t.v(i).me.lines.length >= 1));
 });
 
 test('جولة كاملة: تصويت، ثم صمت تام وتسجيل، ثم عرض للكل، ثم نقاط', () => {
@@ -179,4 +179,36 @@ test('كتم العرض، وانتهاء الوقت، وخروج لاعب، وم
   expire(t.room); assert.equal(t.room.phase, 'vote');
   expire(t.room); assert.notEqual(t.r().clip, first);
   expire(t.room); assert.equal(t.room.phase, 'result'); assert.ok(t.r().void);
+});
+
+const away = (t, i, ms = 0) => { g.disconnect(t.room, t.ps[i]); t.ps[i].goneAt -= ms; };
+const back = (t, i) => g.joinRoom({ code: t.room.code, token: t.ps[i].token });
+test('الرابع انقطع وقت البداية ثم رجع: يدخل نفس الجولة ويُحسب', () => {
+  const t = table(4); g.act(t.room, t.host, 'lobby', {}); away(t, 3); g.act(t.room, t.host, 'start', {});
+  assert.equal(t.r().ids.length, 3); back(t, 3);
+  assert.equal(t.r().ids.length, 4); assert.ok(t.v(3).me.in);
+  pick(t, 'spidey'); // أربع شخصيات: على قدّهم، فلا سؤال
+  assert.equal(t.room.phase, 'act'); assert.ok(t.ps.every((_, i) => t.v(i).me.lines.length));
+});
+test('رجع والمضيف يقرر: يبدأ التسجيل إذا صار العدد على قدّ المشهد', () => {
+  const t = table(4); away(t, 3, 20_000); t.ps.slice(0, 3).forEach((p) => g.act(t.room, p, 'vote', { id: 'spidey' }));
+  assert.equal(t.v(0).round.stage, 'cast'); back(t, 3); assert.equal(t.room.phase, 'act'); assert.ok(t.v(3).me.lines.length);
+});
+test('رجع أو دخل وهم يسجلون: يأخذ دورًا فارغًا، ودور غيره لا يتغير', () => {
+  const t = table(4, { ask: false }); away(t, 3, 20_000); t.ps.slice(0, 3).forEach((p) => g.act(t.room, p, 'vote', { id: 'fatty' }));
+  assert.equal(t.room.phase, 'act'); const before = [0, 1, 2].map((i) => t.v(i).me.lines); assert.equal(t.v(3).me.lines.length, 0);
+  t.room.endsAt = Date.now() + 5000; back(t, 3);
+  assert.ok(t.v(3).me.lines.length); assert.ok(t.room.endsAt > Date.now() + 30_000);
+  assert.deepEqual([0, 1, 2].map((i) => t.v(i).me.lines), before);
+  const n = g.joinRoom({ code: t.room.code, name: 'جديد', device: dev() }).player;
+  assert.ok(g.view(t.room, n).me.lines.length); recordAll(t, n);
+  back(t, 3); assert.equal(new Set(t.r().teams[0].by.filter(Boolean)).size, 5);
+});
+test('انقطع وهو يسجل ثم رجع: دوره وتسجيله باقيان', () => {
+  const t = table(3, { ask: false }); pick(t, 'fatty'); recordAll(t, t.ps[1]); const { lines, takes } = t.v(1).me;
+  away(t, 1, 60_000); g.tick(t.room); back(t, 1); assert.deepEqual([t.v(1).me.lines, t.v(1).me.takes], [lines, takes]);
+});
+test('المضيف حدد من يمثّل: القادم جمهور يصوّت ولا يأخذ دورًا', () => {
+  const t = table(4); pick(t, 'robot'); g.act(t.room, t.host, 'cast', { how: 'few', ids: [t.ps[0].id, t.ps[1].id] });
+  const n = g.joinRoom({ code: t.room.code, name: 'جديد', device: dev() }).player; const m = g.view(t.room, n).me; assert.ok(m.in); assert.equal(m.lines.length, 0);
 });

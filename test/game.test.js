@@ -107,16 +107,16 @@ test('الدخيل لم يجب أو خرج: تُعاد الجولة ولا تُ�
   assert.equal(room.players.filter((p) => p.host).length, 1);
 });
 
-test('من يدخل أثناء الجولة يتفرج ثم يلعب، ومن انقطع لا يوقفها', () => {
+test('من يدخل بعد الكتابة يتفرج ثم يلعب، ومن انقطع لا يوقفها', () => {
   const { room, ps, host } = table(4);
   g.act(room, host, 'start', {});
-  const late = g.joinRoom({ code: room.code, name: 'متأخر', device: dev() }).player;
-  assert.equal(g.view(room, late).me.question, '');
-  assert.equal(g.act(room, late, 'answer', { round: room.round.id, text: 'س' }), null);
   const gone = ps.find((p) => p.id !== room.round.odd && !p.host);
   g.disconnect(room, gone);
   answerAll(room, ps.filter((p) => p !== gone));
   assert.equal(room.phase, 'talk');
+  // بعد الكتابة: يتفرج ولا يعرف السؤال، ثم يلعب القادمة
+  const late = g.joinRoom({ code: room.code, name: 'متأخر', device: dev() }).player;
+  assert.equal(g.view(room, late).me.question, ''); assert.equal(g.view(room, late).me.in, false);
   expire(room); expire(room); expire(room);
   assert.ok(room.round.ids.includes(late.id));
 });
@@ -146,4 +146,27 @@ test('الباب: نفس الجهاز ينتظر، والمطرود لا يعو�
   assert.ok(g.act(room, ps[1], 'kick', { id: host.id }).error);
   g.act(room, host, 'lock', { on: true });
   assert.ok(g.joinRoom({ code: room.code, name: 'جديد', device: dev() }).error);
+});
+
+test('الرجوع إلى المقعد: نفس الجهاز ولو بدا متصلًا أو غيّر اسمه، وجهاز آخر بموافقة المضيف', () => {
+  const { room, ps, host } = table(3);
+  assert.equal(g.joinRoom({ code: room.code, name: ps[1].name, device: ps[1].device }).player, ps[1]);
+  g.disconnect(room, ps[1]);
+  assert.equal(g.joinRoom({ code: room.code, name: 'اسم ثانٍ', device: ps[1].device }).player, ps[1]);
+  assert.equal(ps[1].name, 'اسم ثانٍ'); assert.equal(room.players.length, 3);
+  g.disconnect(room, ps[2]); g.act(room, host, 'lock', { on: true });
+  const w = g.joinRoom({ code: room.code, name: ps[2].name, device: dev() }); assert.ok(w.waiting);
+  g.act(room, host, 'admit', { id: w.waiting, accept: true });
+  assert.ok(ps[2].connected); assert.equal(room.players.length, 3);
+});
+test('دخل أو رجع وقت الكتابة: يلعب نفس الجولة، وحركة الجهاز تلغي AFK', () => {
+  for (const mode of ['odd', 'quip', 'fib', 'stop', 'who', 'rather', 'spy', 'draw', 'taboo', 'story', 'phone', 'whose', 'cards', 'bomb']) {
+    const { room, player } = g.createRoom({ name: 'أ', device: dev(), mode });
+    for (const n of ['ب', 'ج', 'د']) g.joinRoom({ code: room.code, name: n, device: dev() });
+    g.act(room, player, 'start', {});
+    const p = g.joinRoom({ code: room.code, name: 'هـ', device: dev() }).player;
+    assert.ok(g.view(room, p).me.in, mode); g.view(room, player);
+    for (let i = 0; i < 300 && room.phase !== 'end' && room.phase !== 'lobby'; i++) { room.endsAt = Date.now() - 1; g.tick(room); g.view(room, p); }
+  }
+  const { room, ps } = table(3); ps[1].afk = 1; g.act(room, ps[1], 'alive', { talk: false }); assert.equal(ps[1].afk, 0);
 });

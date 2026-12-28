@@ -607,7 +607,7 @@ const Dub = (() => {
       }
       build();
       const c = clipBy(S.round.clip);
-      const k = `${S.round.id}${S.phase}${S.phase === 'read' ? `${S.endsAt}${!!S.pause}` : ''}`;
+      const k = `${S.round.id}${S.phase}${S.phase === 'read' ? `${S.endsAt}${!!S.pause}` : ''}${S.phase === 'act' && (S.me.lines || []).length ? 'me' : ''}`; // me: أخذ دورًا وهم يسجلون
       if (key !== k) {
         const fresh = !key.startsWith(S.round.id);
         key = k;
@@ -655,7 +655,7 @@ const count = (n) => (n === 1 ? 'شخصية واحدة' : n === 2 ? 'شخصيت�
 /** من يمثّل حين يكتفي المضيف بعدد المشهد. نبدأ باختيار عشوائي ويبدّل المضيف كما يريد. */
 const crew = { round: '', ids: [] };
 acts.crew = (d) => { const i = crew.ids.indexOf(d.id); if (i >= 0) crew.ids.splice(i, 1); else { crew.ids.push(d.id); if (crew.ids.length > clipBy(S.round.clip).core) crew.ids.shift(); } render(); };
-acts.dubcast = (d) => say('cast', { how: d.how, ids: d.how === 'few' ? (playing().length <= clipBy(S.round.clip).core ? playing().map((p) => p.id) : crew.ids) : [] });
+acts.dubcast = (d) => say('cast', { how: d.how, ids: d.how === 'few' ? crew.ids : [] });
 function castScreen() {
   const c = clipBy(S.round.clip);
   const all = playing();
@@ -667,13 +667,13 @@ function castScreen() {
   const teams = Math.ceil(n / c.cast.length);
   const extra = c.cast.slice(c.core, n);
   const adapt = teams > 1 ? `نقسمكم ${teams === 2 ? 'فريقين' : `${teams} فرق`}، وكل فريق يدبلج المشهد كله. نعرض النسخ وراء بعض وتصوّتون.`
-    : many ? `نضيف للمشهد: ${extra.map(esc).join('، ')}. كل دور لشخص واحد.` : 'كل واحد يأخذ أكثر من شخصية، ونوزعها حتى لا يرد أحد على نفسه.';
-  const few = many ? `${count(c.core)} فقط، والباقي جمهور يتفرج ويصوّت.` : 'كل واحد شخصية واحدة، والشخصيات الباقية بصوتها الأصلي.';
+    : many ? `نضيف للمشهد: ${extra.map(esc).join('، ')}. كل دور لشخص واحد.` : 'كل واحد شخصية واحدة، والشخصيات الباقية بصوتها الأصلي.';
+  const few = `${count(c.core)} فقط، والباقي جمهور يتفرج ويصوّت.`;
   const host = S.me.host;
   const card = (how, title, text, more, label) => `<div class="opt1"><h3>${title}</h3><p>${text}</p>${more}${host ? btn('dubcast', null, label, how === 'all' ? 'solid' : 'ghost', `data-how="${how}"${how === 'few' && many && !crew.ids.length ? ' disabled' : ''}`) : ''}</div>`;
   const chips = many && host ? `<div class="crew">${all.map((p) => `<button type="button" data-act="crew" data-id="${p.id}" data-k="w${p.id}" aria-pressed="${crew.ids.includes(p.id)}"><span class="face">${face(p)}</span>${esc(p.name)}</button>`).join('')}</div>` : '';
   return box(many ? 'أنتم أكثر من شخصيات المشهد' : 'المشهد يحتاج ناسًا أكثر', `«${esc(c.name)}» فيه ${count(c.core)}، وأنتم ${n}. ${host ? 'كيف تلعبونه؟' : 'المضيف يختار كيف تلعبونه.'}`)
-    + `<section class="opts2">${card('all', 'تأقلم: الكل يلعب', adapt, '', 'فعّل التأقلم')}${card('few', many ? 'عدد المشهد فقط' : 'شخصية لكل واحد', few, chips, many ? 'ابدأ بهؤلاء' : 'ابدأ هكذا')}</section>${host ? `<div class="center1">${btn('dubcast', null, 'اختاروا مشهدًا ثانيًا', 'link', 'data-how="back"')}</div>` : ''}`;
+    + `<section class="opts2">${card('all', many ? 'تأقلم: الكل يلعب' : 'شخصية لكل واحد', adapt, '', many ? 'فعّل التأقلم' : 'ابدأ هكذا')}${many ? card('few', 'عدد المشهد فقط', few, chips, 'ابدأ بهؤلاء') : ''}</section>${host ? `<div class="center1">${btn('dubcast', null, 'اختاروا مشهدًا ثانيًا', 'link', 'data-how="back"')}</div>` : ''}`;
 }
 const credit = (c) => `<p class="credit"><bdi>${esc(c.from)}</bdi>، ${esc(c.by)}</p>`;
 
@@ -681,14 +681,14 @@ party.dub = {
   vote() {
     const r = S.round;
     if (r.stage === 'cast') return castScreen();
-    if (r.stage === 'pick') return box('أي مشهد ندبلج؟', `الأكثر أصواتًا يفوز. ${voted()}`) + clipCards();
+    if (r.stage === 'pick') return box('أي مشهد ندبلج؟', `أنتم ${playing().length} الآن، وكل المشاهد تنفع لعددكم. الأكثر أصواتًا يفوز. ${voted()}`) + clipCards();
     return box('مين أحسن دوبلاج؟', `${S.me.in ? 'لا تقدر تختار نفسك. ' : ''}${voted()}`) + stars(false);
   },
   act() {
     const r = S.round;
     const c = clipBy(r.clip);
     const all = Object.entries(r.got);
-    const wait = !S.me.in ? ['يسجلون الآن', 'دخلت أثناء الجولة. تتفرج على العرض، وتلعب من القادمة.'] : !(S.me.lines || []).length ? ['أنت من الجمهور', `يسجلون الآن: ${all.map(([id]) => esc(r.names[id])).join('، ')}. بعدها تتفرج وتصوّت.`] : S.me.fin ? ['وصل صوتك', `خلّص ${all.filter(([id]) => (S.players.find((p) => p.id === id) || {}).done).length} من ${all.length}. العرض يبدأ حين يخلّص الكل.`] : null;
+    const wait = !S.me.in ? ['يسجلون الآن', 'تتفرج على العرض، وتلعب من الجولة القادمة.'] : !(S.me.lines || []).length ? ['أنت من الجمهور', `يسجلون الآن: ${all.map(([id]) => esc(r.names[id])).join('، ')}. بعدها تتفرج وتصوّت.`] : S.me.fin ? ['وصل صوتك', `خلّص ${all.filter(([id]) => (S.players.find((p) => p.id === id) || {}).done).length} من ${all.length}. العرض يبدأ حين يخلّص الكل.`] : null;
     return `<section class="q dubq">${head()}${wait ? `<h2>${wait[0]}</h2><p class="sub">${wait[1]}</p>` : `<h2>${esc(c.name)}</h2><p class="sub">${r.teams.length > 1 ? `أنت في الفريق ${r.teams.findIndex((x) => x.ids.includes(S.me.id)) + 1}. ` : ''}اسمع الجملة ثم قلّدها بصوتك. لا أحد يسمعك حتى العرض.</p>`}</section>`;
   },
   read: () => `<section class="q dubq">${head()}<h2>بأصواتكم: ${esc(clipBy(S.round.clip).name)}${S.round.teams.length > 1 ? `، الفريق ${S.round.part + 1}` : ''}</h2></section>`,

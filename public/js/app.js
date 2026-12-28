@@ -89,7 +89,9 @@ function connect(then) {
   };
 }
 
-const rejoin = () => { if (session) connect(() => say('join', { code: session.code, token: session.token, device: Prefs.device, keep: true, mic: wantMic })); };
+/** مع المقعد نرسل الاسم والشكل: إذا انتهى حجز المقعد يدخل من جديد وحده بدل أن يخرج من الروم. */
+const again = (s) => ({ name: store.get('name'), ...myCard(), code: s.code, token: s.token, device: Prefs.device });
+const rejoin = () => { if (session) connect(() => say('join', { ...again(session), keep: true, mic: wantMic })); };
 // رجع النت: لا ننتظر دور المحاولة القادمة
 addEventListener('online', () => { if (session && (!ws || ws.readyState > 1) && !document.body.classList.contains('updating')) rejoin(); });
 /** بدل صفحة فارغة: يعرف ماذا يحدث، ويقدر يخرج في أي لحظة. */
@@ -134,6 +136,12 @@ async function watchMove() {
   }
   spying = false;
 }
+// فتح الجوال أو رجع للتبويب: لا ننتظر المحاولة القادمة ولا النبضة
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden || !session || document.body.classList.contains('updating')) return;
+  if (!ws || ws.readyState > 1) rejoin();
+  else if (wsReady()) { if (!beatAt) { beatAt = Date.now(); ws.send('{"type":"beat"}'); } const mine = ws; setTimeout(() => { if (ws === mine && beatAt && Date.now() - beatAt > 3500) lost(); }, 4000); active(false); }
+});
 /** يعيد فتح الصفحة على النسخة الجديدة ويحفظ أين كان. مرة واحدة لكل نسخة، حتى لا تدور الصفحة إن بقي ملف قديم. */
 function refresh(build) {
   if (store.get('tried', sessionStorage) === build) return false;
@@ -184,7 +192,7 @@ addEventListener('offline', lost);
 /** نخبر الحارس أن صاحب الجهاز يتحرك أو يتكلم. */
 let aliveAt = 0;
 function active(talk) {
-  if (!S || Date.now() - aliveAt < 10_000 || !wsReady()) return;
+  if (!S || Date.now() - aliveAt < (S.me.afk || S.me.check ? 800 : 10_000) || !wsReady()) return;
   aliveAt = Date.now();
   ws.send(JSON.stringify({ type: 'alive', payload: { talk } }));
 }
@@ -666,7 +674,7 @@ const acts = {
   },
   update() { store.del('tried', sessionStorage); refresh('manual'); },
   giveup() { if (ws) { ws.onclose = ws.onmessage = ws.onopen = null; ws.close(); ws = null; } quit(); },
-  resume() { const s = store.get('seat'); if (s) { session = s; enter('join', s); } },
+  resume() { const s = store.get('seat'); if (s) { session = s; enter('join', again(s)); } },
   fresh() { history.replaceState(null, '', '/'); home(); }
 };
 document.addEventListener('click', (e) => {
@@ -714,6 +722,6 @@ function start() {
   if (saved && location.pathname.toUpperCase() === `/S/${saved.code}`) {
     arrive(back ? 'تحدّثت اللعبة' : 'نرجّعك إلى الروم', 'لحظات وتكمل من نفس المكان.');
     session = saved;
-    connect(() => say('join', { ...saved, device: Prefs.device }));
+    connect(() => say('join', again(saved)));
   } else home();
 }

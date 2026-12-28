@@ -10,6 +10,7 @@ const CLIPS = require('./clips');
 const LEAD_MS = 5000; // قبل العرض: يكفي لتنزيل التسجيلات
 const TAIL_MS = 1500;
 const CAST_MS = 45_000; // قرار المضيف، ثم نتأقلم وحدنا
+const NEAR_MS = 15_000;
 const RATE = 32000; // التسجيل 16 بت بلا ضغط
 const SPARE = 0.6; // ثوانٍ مسموحة بعد نهاية الجملة
 const clipOf = (id) => CLIPS.find((c) => c.id === id);
@@ -17,29 +18,18 @@ const clipOf = (id) => CLIPS.find((c) => c.id === id);
 /**
  * يوزع أدوار المشهد على فريق واحد، وكل دور لشخص واحد: لا يقلّد اثنان صوت الشخصية نفسها أبدًا.
  * العدد مساوٍ: لكل لاعب شخصية. أكثر: يأخذ الزائدون أدوارًا إضافية (راوٍ، مؤثرات، أفكار، معلّق، إعلان).
- * أقل: يأخذ اللاعب شخصيتين، ونختار الأعدل وما لا يجعله يرد على نفسه. وإن كان solo يبقى الزائد بالصوت الأصلي.
+ * أقل: لكل لاعب شخصية واحدة أيضًا، من الأكثر كلامًا، والشخصيات الباقية بصوتها الأصلي. لا يسجل أحد شخصيتين.
  */
-function deal(clip, ids, solo) {
-  const { core } = clip;
-  const size = clip.cast.map((_, c) => clip.lines.filter((l) => l.c === c).length);
-  const chars = clip.cast.map((_, c) => c).slice(0, core);
-  const k = ids.length;
-  let owner = []; // رقم الدور -> رقم اللاعب
-  if (k >= core || solo) [...chars].sort((x, y) => size[y] - size[x]).concat(clip.cast.map((_, c) => c).slice(core)).slice(0, k).forEach((c, i) => { owner[c] = i; });
-  else {
-    const said = clip.lines.filter((l) => l.c < core).map((l) => l.c);
-    let best = Infinity;
-    for (let code = 0; code < k ** core; code++) {
-      const o = chars.map((c) => Math.floor(code / k ** c) % k);
-      if (new Set(o).size < k) continue;
-      const load = Array(k).fill(0);
-      chars.forEach((c) => { load[o[c]] += size[c]; });
-      const talk = said.filter((c, i) => i && said[i - 1] !== c && o[said[i - 1]] === o[c]).length;
-      const cost = Math.max(...load) * 2 + talk * 3;
-      if (cost < best) { best = cost; owner = o; }
-    }
-  }
-  return clip.lines.map((l) => (owner[l.c] === undefined ? '' : ids[owner[l.c]]));
+function deal(clip, ids) {
+  const owner = []; // رقم الدور -> اللاعب
+  rolesOf(clip).slice(0, ids.length).forEach((c, i) => { owner[c] = ids[i]; });
+  return clip.lines.map((l) => owner[l.c] || '');
+}
+/** الأدوار حسب أهميتها: الشخصيات من الأكثر كلامًا، ثم الأدوار الإضافية. */
+function rolesOf(clip) {
+  const all = clip.cast.map((_, c) => c);
+  const size = all.map((c) => clip.lines.filter((l) => l.c === c).length);
+  return [...all.slice(0, clip.core).sort((x, y) => size[y] - size[x]), ...all.slice(clip.core)];
 }
 /** فريق واحد إن كفت الأدوار، وإلا فرق متساوية: كل فريق يدبلج المشهد كله بنسخته. */
 function teamsOf(clip, ids) {
@@ -53,9 +43,14 @@ function spanOf(clip, has) {
   return [from, to];
 }
 
-module.exports = ({ MIN, setPhase, err, OK, fx, give, any, uid, cancel, onOf, tally, shuffle }) => {
+module.exports = ({ MIN, byId, setPhase, err, OK, fx, give, any, uid, cancel, onOf, tally, shuffle }) => {
   const teamOf = (r, id) => r.teams.findIndex((x) => x.ids.includes(id));
   const linesOf = (r, id) => { const x = r.teams[teamOf(r, id)]; return x ? x.by.map((p, i) => (p === id ? i : -1)).filter((i) => i >= 0) : []; };
+  /** الموجودون الآن، ومعهم من انقطع قبل ثوانٍ: غالبًا هو في طريق عودته. من غاب أطول لا يُعطى دورًا يبقى بلا صوت. */
+  const near = (room) => {
+    const ids = room.round.ids.filter((id) => { const p = byId(room, id); return p && !p.afk && (p.connected || Date.now() - p.goneAt < NEAR_MS); });
+    return ids.length ? ids : [...room.round.ids];
+  };
   const cast = (r) => r.teams.flatMap((x) => x.ids);
 
   function begin(room, r) {
@@ -70,7 +65,7 @@ module.exports = ({ MIN, setPhase, err, OK, fx, give, any, uid, cancel, onOf, ta
     r.clip = any(max ? [...n].filter(([, v]) => v === max).map(([k]) => k) : (fresh.length ? fresh : CLIPS).map((c) => c.id));
     if (!room.used.includes(`dub:${r.clip}`)) room.used.push(`dub:${r.clip}`);
     r.votes.clear();
-    if (room.opts.ask && r.ids.length !== clipOf(r.clip).core) { r.stage = 'cast'; setPhase(room, 'vote', CAST_MS); return; }
+    if (room.opts.ask && near(room).length !== clipOf(r.clip).core) { r.stage = 'cast'; setPhase(room, 'vote', CAST_MS); return; }
     record(room);
   }
   /** ids: من يمثّل فقط، والباقي جمهور. بدونها يلعب الكل. */
@@ -78,10 +73,28 @@ module.exports = ({ MIN, setPhase, err, OK, fx, give, any, uid, cancel, onOf, ta
     const r = room.round;
     const clip = clipOf(r.clip);
     r.stage = 'best';
-    r.teams = ids ? [{ ids: shuffle(ids), by: [] }] : teamsOf(clip, shuffle([...r.ids]));
-    if (ids) r.teams[0].by = deal(clip, r.teams[0].ids, true);
+    r.teams = ids ? [{ ids: shuffle(ids), by: [] }] : teamsOf(clip, shuffle(near(room)));
+    if (ids) r.teams[0].by = deal(clip, r.teams[0].ids);
+    r.closed = !!ids && ids.length < near(room).length; // المضيف حدد من يمثّل: القادم جمهور
     const most = Math.max(...cast(r).map((id) => linesOf(r, id).length));
     setPhase(room, 'act', Math.max(room.opts.act, Math.min(420, 30 + most * 22)) * 1000); // دور طويل يحتاج وقتًا أطول
+  }
+  /** رجع أو دخل: يصوّت معنا، وإن كنا نسجل يأخذ دورًا لم يأخذه أحد. */
+  function enlist(room, p) {
+    const r = room.round;
+    if (room.phase === 'result') return;
+    if (!r.ids.includes(p.id)) { r.ids.push(p.id); r.names.set(p.id, p.name); }
+    if (room.phase === 'vote' && r.stage === 'cast' && near(room).length === clipOf(r.clip).core) { record(room); return; } // صار العدد على قدّ المشهد
+    if (room.phase !== 'act' || r.closed || cast(r).includes(p.id)) return;
+    const clip = clipOf(r.clip);
+    for (const x of [...r.teams].sort((m, n) => m.ids.length - n.ids.length)) {
+      const c = rolesOf(clip).find((k) => clip.lines.every((l, i) => l.c !== k || !x.by[i]));
+      if (c === undefined) continue;
+      x.ids.push(p.id);
+      clip.lines.forEach((l, i) => { if (l.c === c) x.by[i] = p.id; });
+      if (room.endsAt) room.endsAt = Math.max(room.endsAt, Date.now() + Math.min(240, 40 + linesOf(r, p.id).length * 18) * 1000);
+      return;
+    }
   }
   /** قرار المضيف حين لا يناسب العدد المشهد. */
   function casting(room, d) {
@@ -217,6 +230,6 @@ module.exports = ({ MIN, setPhase, err, OK, fx, give, any, uid, cancel, onOf, ta
   }
   /** التسجيل نفسه، ويُطلب برقمه. جولة بدأت بالصيغة القديمة تُعرض بالصوت الأصلي بدل ضجيج. */
   const pcm = (room, id) => { const b = room.round && room.round.raw && room.round.pcm && room.round.pcm.get(id); return b ? Buffer.from(b) : null; };
-  return { pcm, begin, casting, take, done, vote, settle, drop, view, mine };
+  return { enlist, pcm, begin, casting, take, done, vote, settle, drop, view, mine };
 };
 Object.assign(module.exports, { CLIPS, deal, teamsOf, spanOf, RATE, LEAD_MS });

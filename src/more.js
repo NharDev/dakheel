@@ -206,6 +206,23 @@ module.exports = ({ MIN, RESULT_MS, plain, byId, present, setPhase, err, OK, fx,
     }
     return false;
   }
+  /** هل يدخل القادم الجولة الآن؟ ونجهز له ما يحتاجه. */
+  function enlist(room, p) {
+    const r = room.round;
+    if (r.kind === 'bomb') return room.phase === 'act';
+    if (room.phase !== 'write') return false;
+    if (isBook(r)) {
+      if (r.step !== 0 || r.seats.includes(p.id)) return false; // انتقلت الدفاتر، فينتظر التالية
+      r.seats.push(p.id);
+      r.books.push({ by: p.id, parts: [], idea: draw(room, r.kind === 'story' ? STARTS : SCENES) });
+      r.steps = Math.min(r.seats.length, r.kind === 'phone' ? 8 : 12);
+    }
+    if (r.kind === 'cards' && !r.hands.has(p.id)) {
+      const held = new Set([...r.hands.values()].flat());
+      r.hands.set(p.id, shuffle(FILLS.filter((x) => !held.has(x))).slice(0, HAND));
+    }
+    return true;
+  }
   /** خرج لاعب، وحُذف من ids قبل وصولنا هنا. */
   function drop(room, id) {
     const r = room.round;
@@ -253,6 +270,6 @@ module.exports = ({ MIN, RESULT_MS, plain, byId, present, setPhase, err, OK, fx,
     if (r.kind === 'cards') return { answer: r.answers.get(me.id) || '', hand: r.hands.get(me.id) || [], own: String(r.order.indexOf(me.id)) };
     return {};
   }
-  return { is: (kind) => KINDS.includes(kind), begin, take, vote, toss, settle, drop, view, mine, pad };
+  return { is: (kind) => KINDS.includes(kind), begin, enlist, take, vote, toss, settle, drop, view, mine, pad };
 };
 module.exports.KINDS = KINDS;
